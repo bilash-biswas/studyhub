@@ -2,8 +2,14 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { Question, Subject } from "@/types";
 import { MathText } from "@/components/ui/math-text";
+import {
+  APP_RELEASE_META,
+  DEFAULT_VERIFIED_QUESTION_COUNT,
+  formatCountPlusBn,
+} from "@/lib/constants/site";
 import {
   CheckCircle2,
   XCircle,
@@ -95,7 +101,7 @@ export function PublicQuestionView({
           <>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <Link
-              href={`/question-bank?subjectId=${question.subjectId}`}
+              href={`/question-bank?examId=${encodeURIComponent(question.examId || "exam_bcs")}&subjectId=${encodeURIComponent(question.subjectId)}`}
               className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors shrink-0"
             >
               {subjectName}
@@ -193,11 +199,13 @@ export function PublicQuestionView({
         {/* Optional Diagram / Image */}
         {question.imageUrl && (
           <div className="mb-6 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 max-w-md">
-            <img
+            <Image
               src={question.imageUrl}
               alt="Question illustration"
+              width={640}
+              height={360}
+              unoptimized
               className="w-full h-auto object-contain max-h-72"
-              loading="lazy"
             />
           </div>
         )}
@@ -257,62 +265,69 @@ export function PublicQuestionView({
           })}
         </div>
 
-        {/* Action Toggle for Explanation */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <button
-            type="button"
-            onClick={() => setShowExplanation((prev) => !prev)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/80 dark:border-indigo-800/80 transition-colors cursor-pointer"
-          >
-            {showExplanation ? (
-              <>
-                <EyeOff className="h-4 w-4" />
-                <span>ব্যাখ্যা লুকান</span>
-              </>
-            ) : (
-              <>
-                <Eye className="h-4 w-4" />
-                <span>সঠিক উত্তর ও ব্যাখ্যা দেখুন</span>
-              </>
-            )}
-          </button>
+        {/* Action Toggle & SSR-Indexed Explanation Drawer */}
+        <div className="pt-2 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Link
+              href={
+                question.subjectId
+                  ? `/question-bank?subjectId=${encodeURIComponent(question.subjectId)}`
+                  : "/question-bank"
+              }
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 transition-colors ml-auto"
+            >
+              <BookOpen className="h-4 w-4" />
+              <span>প্রশ্ন ব্যাংকে আরও অনুশীলন করুন</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
 
-          <Link
-            href="/question-bank"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 transition-colors"
-          >
-            <BookOpen className="h-4 w-4" />
-            <span>প্রশ্ন ব্যাংকে আরও অনুশীলন করুন</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
+          <details open={showExplanation} className="group">
+            <summary
+              onClick={(e) => {
+                e.preventDefault();
+                setShowExplanation((prev) => !prev);
+              }}
+              className="list-none [&::-webkit-details-marker]:hidden inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/80 dark:border-indigo-800/80 transition-colors cursor-pointer select-none"
+            >
+              {showExplanation ? (
+                <>
+                  <EyeOff className="h-4 w-4" />
+                  <span>ব্যাখ্যা লুকান</span>
+                </>
+              ) : (
+                <>
+                  <Eye className="h-4 w-4" />
+                  <span>সঠিক উত্তর ও ব্যাখ্যা দেখুন</span>
+                </>
+              )}
+            </summary>
 
-        {/* Detailed Explanation Drawer */}
-        {showExplanation && (
-          <div className="mt-5 pt-5 border-t border-slate-100 dark:border-slate-800/80">
-            <div className="bg-slate-50 dark:bg-slate-900/60 rounded-xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800">
-              <div className="flex items-center gap-2 mb-2 text-indigo-600 dark:text-indigo-400 font-bold text-xs">
-                <Lightbulb className="h-4 w-4 shrink-0" />
-                <span>সঠিক উত্তর ও বিস্তারিত সমাধান</span>
-              </div>
-              <div className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 leading-relaxed font-normal">
-                {question.explanation ? (
-                  <MathText text={question.explanation} />
-                ) : (
-                  <p className="text-slate-500 italic">
-                    এই প্রশ্নের সঠিক উত্তর অপশন (
-                    {
-                      optionLabels[
-                        question.options.findIndex((o) => o.id === question.correctOptionId)
-                      ] || question.correctOptionId
-                    }
-                    )। বিস্তারিত সমাধান শীঘ্রই যুক্ত করা হবে।
-                  </p>
-                )}
+            <div className="mt-4 pt-5 border-t border-slate-100 dark:border-slate-800/80">
+              <div className="bg-slate-50 dark:bg-slate-900/60 rounded-xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800">
+                <div className="flex items-center gap-2 mb-2 text-indigo-600 dark:text-indigo-400 font-bold text-xs">
+                  <Lightbulb className="h-4 w-4 shrink-0" />
+                  <span>সঠিক উত্তর ও বিস্তারিত সমাধান</span>
+                </div>
+                <div className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 leading-relaxed font-normal">
+                  {question.explanation ? (
+                    <MathText text={question.explanation} />
+                  ) : (
+                    <p className="text-slate-500 italic">
+                      এই প্রশ্নের সঠিক উত্তর অপশন (
+                      {
+                        optionLabels[
+                          question.options.findIndex((o) => o.id === question.correctOptionId)
+                        ] || question.correctOptionId
+                      }
+                      )। বিস্তারিত সমাধান শীঘ্রই যুক্ত করা হবে।
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          </details>
+        </div>
 
         {/* Tags */}
         {question.tags && question.tags.length > 0 && (
@@ -342,7 +357,7 @@ export function PublicQuestionView({
               সম্পূর্ণ প্রস্তুতি নিন মেধাবী মোবাইল অ্যাপে
             </h2>
             <p className="text-xs sm:text-sm text-indigo-200/90 leading-relaxed">
-              ৫,৪২০+ ভেরিফাইড বিসিএস ও চাকরির প্রশ্ন ব্যাংক, অফলাইন স্টাডি মোড, বিষয়ভিত্তিক অনুশীলন এবং লাইভ মডেল টেস্ট দিন সরাসরি আপনার মোবাইলে।
+              {formatCountPlusBn(DEFAULT_VERIFIED_QUESTION_COUNT)} ভেরিফাইড বিসিএস ও চাকরির প্রশ্ন ব্যাংক, অফলাইন স্টাডি মোড, বিষয়ভিত্তিক অনুশীলন এবং লাইভ মডেল টেস্ট দিন সরাসরি আপনার মোবাইলে।
             </p>
           </div>
 
@@ -352,7 +367,7 @@ export function PublicQuestionView({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-white text-indigo-900 hover:bg-indigo-50 transition-all shadow-md active:scale-95 cursor-pointer"
             >
               <Download className="h-4 w-4" />
-              <span>অ্যাপ ডাউনলোড (APK v1.0.5)</span>
+              <span>অ্যাপ ডাউনলোড (APK v{APP_RELEASE_META.latestVersion})</span>
             </Link>
             <Link
               href="/register"

@@ -10,12 +10,8 @@ import {
   Timer,
   Eye,
   EyeOff,
-  Filter,
-  BookOpen,
-  ArrowRight,
   ExternalLink,
   ShieldCheck,
-  Sparkles,
   Download,
 } from "lucide-react";
 

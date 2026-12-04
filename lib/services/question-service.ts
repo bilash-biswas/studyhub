@@ -17,9 +17,24 @@ import {
   QueryConstraint,
   documentId,
 } from "firebase/firestore";
-import { db, questionsCol, questionDoc } from "@/lib/firebase/firestore";
-import { Question, QuestionDifficulty, QuestionStatus } from "@/types";
-import { getCacheItem, setCacheItem } from "@/lib/cache/idb-cache";
+import {
+  db,
+  questionsCol,
+  questionDoc,
+  systemCounterDoc,
+} from "@/lib/firebase/firestore";
+import { Question, QuestionDifficulty, QuestionStatus, FirestoreTimestamp, timestampToMillis } from "@/types";
+import {
+  getCacheItem,
+  setCacheItem,
+  deleteCacheItem,
+  invalidateCachePrefix,
+} from "@/lib/cache/idb-cache";
+import {
+  getBatchTagVariants,
+  normalizeBatchSlug,
+  extractCanonicalBcsBatchTag,
+} from "@/lib/services/batch-service";
 
 export interface QuestionFilters {
   examId?: string;
@@ -36,69 +51,187 @@ export interface PaginatedQuestionsResult {
   hasMore: boolean;
 }
 
+export interface QuestionStatsCounterDoc {
+  totalAll: number;
+  totalPublished: number;
+  totalVerified: number;
+  totalUnverified: number;
+  totalDraft: number;
+  byExamVerified: Record<string, number>;
+  bySubjectTotal: Record<string, number>;
+  bySubjectVerified: Record<string, number>;
+  byBatchVerified: Record<string, number>;
+  byBatchSubjectVerified?: Record<string, Record<string, number>>;
+  updatedAt?: FirestoreTimestamp;
+}
+
+const STATS_COUNTER_CACHE_KEY = "sys_counters_q_stats";
+const STATS_COUNTER_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Invalidates client IDB caches after any Admin question mutation.
+ */
+export async function invalidateQuestionCaches(questionId?: string): Promise<void> {
+  await Promise.all([
+    questionId ? deleteCacheItem(`q_${questionId}`) : Promise.resolve(),
+    deleteCacheItem(STATS_COUNTER_CACHE_KEY),
+    invalidateCachePrefix("sub_counts_"),
+    invalidateCachePrefix("batch_counts_"),
+  ]);
+}
+
+/**
+ * Reads the pre-computed `system_counters/question_stats` document (1 read)
+ * with a short 10-minute client cache.
+ */
+export async function getSystemQuestionStatsCounter(
+  forceRefresh: boolean = false
+): Promise<QuestionStatsCounterDoc | null> {
+  if (!forceRefresh) {
+    try {
+      const cached = await getCacheItem<QuestionStatsCounterDoc>(STATS_COUNTER_CACHE_KEY);
+      if (cached) return cached;
+    } catch {
+      // non-blocking
+    }
+  }
+
+  try {
+    const snap = await getDoc(systemCounterDoc("question_stats"));
+    if (!snap.exists()) return null;
+    const data = snap.data() as QuestionStatsCounterDoc;
+    setCacheItem(STATS_COUNTER_CACHE_KEY, data, STATS_COUNTER_TTL_MS).catch(() => {});
+    return data;
+  } catch (err) {
+    console.warn("Could not read system_counters/question_stats:", err);
+    return null;
+  }
+}
+
+/**
+ * Admin: Scans questions in batches and rebuilds `system_counters/question_stats`
+ * so student Question Bank and Admin overview screens resolve all counts in 1 read.
+ */
+export async function rebuildQuestionStatsCounters(): Promise<QuestionStatsCounterDoc> {
+  const stats: QuestionStatsCounterDoc = {
+    totalAll: 0,
+    totalPublished: 0,
+    totalVerified: 0,
+    totalUnverified: 0,
+    totalDraft: 0,
+    byExamVerified: {},
+    bySubjectTotal: {},
+    bySubjectVerified: {},
+    byBatchVerified: {},
+    byBatchSubjectVerified: {},
+  };
+
+  let lastSnap: DocumentSnapshot | null = null;
+  const batchLimit = 1000;
+
+  while (true) {
+    const constraints: QueryConstraint[] = [orderBy(documentId()), limit(batchLimit)];
+    if (lastSnap) {
+      constraints.splice(1, 0, startAfter(lastSnap));
+    }
+    const snap = await getDocs(query(questionsCol(), ...constraints));
+    if (snap.empty) break;
+
+    for (const d of snap.docs) {
+      const data = d.data() as Question;
+      stats.totalAll += 1;
+
+      const isPublished = data.status === "published";
+      const isVerified = isPublished && data.adminVerified === true;
+
+      if (data.status === "draft") {
+        stats.totalDraft += 1;
+      }
+
+      if (isPublished) {
+        stats.totalPublished += 1;
+        if (isVerified) {
+          stats.totalVerified += 1;
+        } else {
+          stats.totalUnverified += 1;
+        }
+
+        if (data.subjectId) {
+          stats.bySubjectTotal[data.subjectId] = (stats.bySubjectTotal[data.subjectId] || 0) + 1;
+        }
+      }
+
+      if (isVerified) {
+        if (data.examId) {
+          stats.byExamVerified[data.examId] = (stats.byExamVerified[data.examId] || 0) + 1;
+        }
+        if (data.subjectId) {
+          stats.bySubjectVerified[data.subjectId] = (stats.bySubjectVerified[data.subjectId] || 0) + 1;
+        }
+        const batchId = extractCanonicalBcsBatchTag(data.tags, data.source);
+        if (batchId) {
+          stats.byBatchVerified[batchId] = (stats.byBatchVerified[batchId] || 0) + 1;
+          if (data.subjectId) {
+            if (!stats.byBatchSubjectVerified![batchId]) {
+              stats.byBatchSubjectVerified![batchId] = {};
+            }
+            stats.byBatchSubjectVerified![batchId][data.subjectId] =
+              (stats.byBatchSubjectVerified![batchId][data.subjectId] || 0) + 1;
+          }
+        }
+      }
+    }
+
+    if (snap.docs.length < batchLimit) break;
+    lastSnap = snap.docs[snap.docs.length - 1];
+  }
+
+  const payload = {
+    ...stats,
+    updatedAt: serverTimestamp(),
+  };
+
+  await setDoc(systemCounterDoc("question_stats"), payload);
+  await invalidateQuestionCaches();
+  await setCacheItem(STATS_COUNTER_CACHE_KEY, stats, STATS_COUNTER_TTL_MS).catch(() => {});
+
+  return stats;
+}
+
 /**
  * Fetches questions with cursor-based pagination and flexible filters.
- * Restricts queries to small batch sizes (default 20) to strictly protect Firebase Spark free tier.
  */
 export async function getQuestions(
   filters: QuestionFilters = {},
   pageSize: number = 20,
   lastDocSnap: DocumentSnapshot | null = null
 ): Promise<PaginatedQuestionsResult> {
-  try {
-    const constraints: QueryConstraint[] = [];
-
-    if (filters.examId) {
-      constraints.push(where("examId", "==", filters.examId));
-    }
-    if (filters.subjectId) {
-      constraints.push(where("subjectId", "==", filters.subjectId));
-    }
-    if (filters.difficulty) {
-      constraints.push(where("difficulty", "==", filters.difficulty));
-    }
-    if (filters.status) {
-      constraints.push(where("status", "==", filters.status));
-    } else {
-      // By default, query published if no status specified
-      constraints.push(where("status", "==", "published"));
-    }
+  const buildConstraints = (includeOrderBy: boolean): QueryConstraint[] => {
+    const c: QueryConstraint[] = [];
+    if (filters.examId) c.push(where("examId", "==", filters.examId));
+    if (filters.subjectId) c.push(where("subjectId", "==", filters.subjectId));
+    if (filters.difficulty) c.push(where("difficulty", "==", filters.difficulty));
+    c.push(where("status", "==", filters.status || "published"));
 
     if (filters.tag) {
-      const rawTag = filters.tag.toLowerCase().trim();
-      const bcsMatch = rawTag.match(/^#?(\d+(?:st|nd|rd|th))-?bcs$/);
-      if (bcsMatch) {
-        const prefix = bcsMatch[1];
-        const tagVariants = Array.from(
-          new Set([
-            `${prefix}-bcs`,
-            `${prefix}bcs`,
-            `${prefix}bcs-bcs`,
-            `#${prefix}-bcs`,
-            `#${prefix}bcs`,
-            `#${prefix}bcs-bcs`,
-          ])
-        );
-        constraints.push(where("tags", "array-contains-any", tagVariants));
-      } else {
-        const tagVariants = Array.from(new Set([rawTag, `#${rawTag}`]));
-        constraints.push(where("tags", "array-contains-any", tagVariants));
-      }
+      const variants = getBatchTagVariants(filters.tag);
+      c.push(where("tags", "array-contains-any", variants));
     }
-
     if (typeof filters.adminVerified === "boolean") {
-      constraints.push(where("adminVerified", "==", filters.adminVerified));
+      c.push(where("adminVerified", "==", filters.adminVerified));
     }
-
-    constraints.push(orderBy("createdAt", "desc"));
-
-    if (lastDocSnap) {
-      constraints.push(startAfter(lastDocSnap));
+    if (includeOrderBy) {
+      c.push(orderBy("createdAt", "desc"));
+      if (lastDocSnap) c.push(startAfter(lastDocSnap));
+      c.push(limit(pageSize + 1));
+    } else {
+      c.push(limit(Math.max(pageSize * 3, 100)));
     }
+    return c;
+  };
 
-    constraints.push(limit(pageSize + 1));
-
-    const q = query(questionsCol(), ...constraints);
+  try {
+    const q = query(questionsCol(), ...buildConstraints(true));
     const snapshot = await getDocs(q);
 
     const hasMore = snapshot.docs.length > pageSize;
@@ -110,97 +243,49 @@ export async function getQuestions(
       ...docSnap.data(),
     })) as Question[];
 
-    return {
-      questions,
-      lastDoc,
-      hasMore,
-    };
-  } catch (error: any) {
-    // If a composite index is missing or building, fall back to simple filtering and in-memory sort
-    if (
-      error?.message?.includes("requires an index") ||
-      error?.message?.includes("building") ||
-      error?.code === "failed-precondition"
-    ) {
-      try {
-        const fallbackConstraints: QueryConstraint[] = [];
-        if (filters.examId) fallbackConstraints.push(where("examId", "==", filters.examId));
-        if (filters.subjectId) fallbackConstraints.push(where("subjectId", "==", filters.subjectId));
-        if (filters.difficulty) fallbackConstraints.push(where("difficulty", "==", filters.difficulty));
-        if (filters.status) {
-          fallbackConstraints.push(where("status", "==", filters.status));
-        } else {
-          fallbackConstraints.push(where("status", "==", "published"));
-        }
-        if (filters.tag) {
-          const rawTag = filters.tag.toLowerCase().trim();
-          const bcsMatch = rawTag.match(/^#?(\d+(?:st|nd|rd|th))-?bcs$/);
-          if (bcsMatch) {
-            const prefix = bcsMatch[1];
-            const tagVariants = Array.from(
-              new Set([
-                `${prefix}-bcs`,
-                `${prefix}bcs`,
-                `${prefix}bcs-bcs`,
-                `#${prefix}-bcs`,
-                `#${prefix}bcs`,
-                `#${prefix}bcs-bcs`,
-              ])
-            );
-            fallbackConstraints.push(where("tags", "array-contains-any", tagVariants));
-          } else {
-            const tagVariants = Array.from(new Set([rawTag, `#${rawTag}`]));
-            fallbackConstraints.push(where("tags", "array-contains-any", tagVariants));
-          }
-        }
-        if (typeof filters.adminVerified === "boolean") {
-          fallbackConstraints.push(where("adminVerified", "==", filters.adminVerified));
-        }
-        if (lastDocSnap) {
-          fallbackConstraints.push(startAfter(lastDocSnap));
-        }
-        fallbackConstraints.push(limit(pageSize + 1));
+    return { questions, lastDoc, hasMore };
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "";
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code: unknown }).code)
+      : "";
 
-        const fallbackQ = query(questionsCol(), ...fallbackConstraints);
+    if (msg.includes("requires an index") || msg.includes("building") || code === "failed-precondition") {
+      try {
+        const fallbackQ = query(questionsCol(), ...buildConstraints(false));
         const snapshot = await getDocs(fallbackQ);
 
-        const hasMore = snapshot.docs.length > pageSize;
-        const docs = hasMore ? snapshot.docs.slice(0, pageSize) : snapshot.docs;
-        const lastDoc = docs.length > 0 ? docs[docs.length - 1] : null;
-
-        const questions = docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...docSnap.data(),
-        })) as Question[];
+        const sorted = snapshot.docs
+          .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }) as Question)
+          .sort((a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt));
 
         return {
-          questions,
-          lastDoc,
-          hasMore,
+          questions: sorted.slice(0, pageSize),
+          lastDoc: null,
+          hasMore: sorted.length > pageSize,
         };
       } catch (fallbackError) {
         console.error("Fallback error fetching questions:", fallbackError);
+        throw fallbackError;
       }
     }
 
     console.error("Error fetching questions:", error);
-    return {
-      questions: [],
-      lastDoc: null,
-      hasMore: false,
-    };
+    throw error;
   }
 }
 
 /**
- * Fetches a single question by ID
+ * Fetches a single question by ID.
  */
 export async function getQuestionById(id: string): Promise<Question | null> {
   const cacheKey = `q_${id}`;
   try {
     const cached = await getCacheItem<Question>(cacheKey);
     if (cached) return cached;
-  } catch {}
+  } catch {
+    // ignore
+  }
 
   try {
     const snapshot = await getDoc(questionDoc(id));
@@ -220,8 +305,8 @@ export async function getQuestionById(id: string): Promise<Question | null> {
 }
 
 /**
- * Fetches multiple questions by their IDs efficiently using chunked Firestore 'in' queries
- * and zero-read client caching.
+ * Fetches multiple questions by their IDs efficiently using chunked Firestore 'in' queries,
+ * falling back cleanly to per-doc reads if any single ID fails security rules.
  */
 export async function getQuestionsByIds(ids: string[]): Promise<Question[]> {
   if (!ids || ids.length === 0) return [];
@@ -229,7 +314,6 @@ export async function getQuestionsByIds(ids: string[]): Promise<Question[]> {
   const uniqueIds = Array.from(new Set(ids));
   const missingIds: string[] = [];
 
-  // Check client cache first
   await Promise.all(
     uniqueIds.map(async (id) => {
       try {
@@ -242,11 +326,10 @@ export async function getQuestionsByIds(ids: string[]): Promise<Question[]> {
     })
   );
 
-  // Fetch only missing questions from Firestore
   if (missingIds.length > 0) {
-    try {
-      for (let i = 0; i < missingIds.length; i += 30) {
-        const chunk = missingIds.slice(i, i + 30);
+    for (let i = 0; i < missingIds.length; i += 30) {
+      const chunk = missingIds.slice(i, i + 30);
+      try {
         const q = query(questionsCol(), where(documentId(), "in", chunk));
         const snap = await getDocs(q);
         snap.docs.forEach((d) => {
@@ -254,18 +337,31 @@ export async function getQuestionsByIds(ids: string[]): Promise<Question[]> {
           results.push(item);
           setCacheItem(`q_${item.id}`, item).catch(() => {});
         });
+      } catch {
+        // Fallback so 1 unpublished/draft question ID in a bookmark/mistake list never discards the remaining 29
+        const settled = await Promise.all(
+          chunk.map((id) =>
+            getDoc(questionDoc(id))
+              .then((d) => (d.exists() ? ({ id: d.id, ...d.data() } as Question) : null))
+              .catch(() => null)
+          )
+        );
+        for (const item of settled) {
+          if (item) {
+            results.push(item);
+            setCacheItem(`q_${item.id}`, item).catch(() => {});
+          }
+        }
       }
-    } catch (error) {
-      console.error("Error fetching missing questions by IDs:", error);
     }
   }
 
   const questionMap = new Map(results.map((q) => [q.id, q]));
-  return ids.map((id) => questionMap.get(id)).filter(Boolean) as Question[];
+  return ids.map((id) => questionMap.get(id)).filter((item): item is Question => Boolean(item));
 }
 
 /**
- * Admin: Creates a new question in the Question Bank
+ * Admin: Creates a new question in the Question Bank.
  */
 export async function createQuestion(
   data: Omit<Question, "id" | "createdAt" | "updatedAt">,
@@ -279,23 +375,27 @@ export async function createQuestion(
     updatedAt: timestamp,
   };
 
+  let createdId: string;
   if (customId) {
     await setDoc(questionDoc(customId), payload);
-    return customId;
+    createdId = customId;
+  } else {
+    const docRef = await addDoc(questionsCol(), payload);
+    createdId = docRef.id;
   }
 
-  const docRef = await addDoc(questionsCol(), payload);
-  return docRef.id;
+  await invalidateQuestionCaches(createdId);
+  return createdId;
 }
 
 /**
- * Admin: Updates an existing question
+ * Admin: Updates an existing question.
  */
 export async function updateQuestion(
   id: string,
   data: Partial<Omit<Question, "id" | "createdAt">>
 ): Promise<void> {
-  const payload: any = {
+  const payload: Record<string, unknown> = {
     ...data,
     updatedAt: serverTimestamp(),
   };
@@ -305,17 +405,19 @@ export async function updateQuestion(
   }
 
   await updateDoc(questionDoc(id), payload);
+  await invalidateQuestionCaches(id);
 }
 
 /**
- * Admin: Deletes a question
+ * Admin: Deletes a question.
  */
 export async function deleteQuestion(id: string): Promise<void> {
   await deleteDoc(questionDoc(id));
+  await invalidateQuestionCaches(id);
 }
 
 /**
- * Admin: Updates question publishing status
+ * Admin: Updates question publishing status.
  */
 export async function updateQuestionStatus(
   id: string,
@@ -327,13 +429,10 @@ export async function updateQuestionStatus(
     updatedBy: adminUserId,
     updatedAt: serverTimestamp(),
   });
+  await invalidateQuestionCaches(id);
 }
 
-/**
- * Seeds sample questions across BCS, Bank, and Govt Job Recruitment with KaTeX math and Bengali content
- */
 export const SAMPLE_QUESTIONS: Omit<Question, "createdAt" | "updatedAt">[] = [
-  // 1. BCS ICT - Subnetting with math notation
   {
     id: "q_bcs_ict_01",
     examId: "exam_bcs",
@@ -353,10 +452,10 @@ export const SAMPLE_QUESTIONS: Omit<Question, "createdAt" | "updatedAt">[] = [
     source: "45th BCS Preliminary",
     tags: ["networking", "subnetting", "ipv4", "bcs-ict"],
     status: "published",
+    adminVerified: true,
     createdBy: "system",
     updatedBy: "system",
   },
-  // 2. BCS Math - Algebraic Equation with KaTeX
   {
     id: "q_bcs_math_01",
     examId: "exam_bcs",
@@ -376,10 +475,10 @@ export const SAMPLE_QUESTIONS: Omit<Question, "createdAt" | "updatedAt">[] = [
     source: "44th BCS Preliminary",
     tags: ["algebra", "equations", "math-shortcut", "bcs-math"],
     status: "published",
+    adminVerified: true,
     createdBy: "system",
     updatedBy: "system",
   },
-  // 3. Bank Job - Quantitative Aptitude Percentage
   {
     id: "q_bank_math_01",
     examId: "exam_bank_job",
@@ -399,10 +498,10 @@ export const SAMPLE_QUESTIONS: Omit<Question, "createdAt" | "updatedAt">[] = [
     source: "Combined 8 Banks Officer 2023",
     tags: ["arithmetic", "percentage", "bank-math"],
     status: "published",
+    adminVerified: true,
     createdBy: "system",
     updatedBy: "system",
   },
-  // 4. BCS Bangla - Literature
   {
     id: "q_bcs_bangla_01",
     examId: "exam_bcs",
@@ -422,10 +521,10 @@ export const SAMPLE_QUESTIONS: Omit<Question, "createdAt" | "updatedAt">[] = [
     source: "43rd BCS Preliminary",
     tags: ["charyapada", "ancient-literature", "bcs-bangla"],
     status: "published",
+    adminVerified: true,
     createdBy: "system",
     updatedBy: "system",
   },
-  // 5. Govt Jobs / Primary ICT - Number System
   {
     id: "q_govt_ict_01",
     examId: "exam_govt_jobs",
@@ -445,14 +544,12 @@ export const SAMPLE_QUESTIONS: Omit<Question, "createdAt" | "updatedAt">[] = [
     source: "Primary Assistant Teacher Recruitment 2023",
     tags: ["number-system", "binary", "govt-ict"],
     status: "published",
+    adminVerified: true,
     createdBy: "system",
     updatedBy: "system",
   },
 ];
 
-/**
- * Idempotently seeds initial sample questions if question collection is empty
- */
 export async function updateQuestionAdminVerified(
   questionId: string,
   adminVerified: boolean,
@@ -464,11 +561,9 @@ export async function updateQuestionAdminVerified(
     updatedBy,
     updatedAt: serverTimestamp(),
   });
+  await invalidateQuestionCaches(questionId);
 }
 
-/**
- * Bulk updates adminVerified status for an array of question IDs in chunks of 450.
- */
 export async function bulkUpdateQuestionAdminVerified(
   questionIds: string[],
   adminVerified: boolean,
@@ -495,13 +590,10 @@ export async function bulkUpdateQuestionAdminVerified(
     updated += chunk.length;
   }
 
+  await invalidateQuestionCaches();
   return updated;
 }
 
-/**
- * Resets or sets adminVerified status across all questions in Firestore (or filtered by subject/batch)
- * using chunked writeBatch commits, reporting progress via callback.
- */
 export async function resetAllQuestionsVerification(
   adminVerified: boolean,
   updatedBy: string = "admin",
@@ -543,6 +635,7 @@ export async function resetAllQuestionsVerification(
     onProgress?.(done, total);
   }
 
+  await invalidateQuestionCaches();
   return done;
 }
 
@@ -557,16 +650,27 @@ export async function updateQuestionSubject(
     updatedBy,
     updatedAt: serverTimestamp(),
   });
+  await invalidateQuestionCaches(questionId);
 }
 
 /**
- * Fetches exact question counts using Firestore server aggregation (1 index read).
+ * Fetches exact question counts using pre-computed counter doc (1 read),
+ * falling back to Firestore server aggregation if counter doc hasn't been generated yet.
  */
 export async function getQuestionStats(): Promise<{
   totalCount: number;
   verifiedCount: number;
   unverifiedCount: number;
 }> {
+  const counter = await getSystemQuestionStatsCounter();
+  if (counter && counter.totalPublished > 0) {
+    return {
+      totalCount: counter.totalPublished,
+      verifiedCount: counter.totalVerified,
+      unverifiedCount: counter.totalUnverified,
+    };
+  }
+
   try {
     const [totalSnap, verifiedSnap] = await Promise.all([
       getCountFromServer(query(questionsCol(), where("status", "==", "published"))),
@@ -596,19 +700,44 @@ export async function getSubjectQuestionCounts(
   verifiedOnly: boolean = false,
   batchTag?: string
 ): Promise<Record<string, number>> {
-  const cacheKey = `sub_counts_${verifiedOnly ? "v3" : "v0"}_${batchTag || "all"}_${subjectIds.slice().sort().join("_")}`;
+  const normalizedBatch = batchTag ? normalizeBatchSlug(batchTag) : "all";
+  const cacheKey = `sub_counts_${verifiedOnly ? "v3" : "v0"}_${normalizedBatch}_${subjectIds.slice().sort().join("_")}`;
   try {
     const cached = await getCacheItem<Record<string, number>>(cacheKey);
     if (cached && Object.keys(cached).length > 0) {
       return cached;
     }
-  } catch {}
+  } catch {
+    // ignore
+  }
+
+  // Fast-path via pre-computed counter doc (1 read)
+  if (verifiedOnly) {
+    const counter = await getSystemQuestionStatsCounter();
+    if (counter) {
+      const sourceMap = batchTag
+        ? counter.byBatchSubjectVerified?.[normalizedBatch]
+        : counter.bySubjectVerified;
+
+      if (sourceMap) {
+        const result: Record<string, number> = {};
+        for (const subId of subjectIds) {
+          result[subId] = sourceMap[subId] ?? 0;
+        }
+        if (Object.values(result).some((c) => c > 0)) {
+          setCacheItem(cacheKey, result).catch(() => {});
+          return result;
+        }
+      }
+    }
+  }
 
   const counts: Record<string, number> = {};
   for (const subId of subjectIds) {
     counts[subId] = 0;
   }
 
+  let anyFailure = false;
   try {
     await Promise.all(
       subjectIds.map(async (subId) => {
@@ -621,21 +750,24 @@ export async function getSubjectQuestionCounts(
             constraints.push(where("adminVerified", "==", true));
           }
           if (batchTag && batchTag.trim().length > 0) {
-            constraints.push(where("tags", "array-contains", batchTag.trim()));
+            const variants = getBatchTagVariants(batchTag);
+            constraints.push(where("tags", "array-contains-any", variants));
           }
-          const snap = await getCountFromServer(
-            query(questionsCol(), ...constraints)
-          );
+          const snap = await getCountFromServer(query(questionsCol(), ...constraints));
           const c = snap.data().count;
           if (typeof c === "number") {
             counts[subId] = c;
           }
         } catch (subErr) {
+          anyFailure = true;
           console.warn(`Subject count query failed for ${subId}:`, subErr);
         }
       })
     );
-    setCacheItem(cacheKey, counts).catch(() => {});
+
+    if (!anyFailure && Object.values(counts).some((c) => c > 0)) {
+      setCacheItem(cacheKey, counts).catch(() => {});
+    }
   } catch (error) {
     console.error("Error fetching subject question counts:", error);
   }
@@ -652,33 +784,54 @@ export async function getBatchQuestionCounts(
     if (cached && Object.keys(cached).length > 0) {
       return cached;
     }
-  } catch {}
+  } catch {
+    // ignore
+  }
+
+  if (verifiedOnly) {
+    const counter = await getSystemQuestionStatsCounter();
+    if (counter && counter.byBatchVerified && Object.keys(counter.byBatchVerified).length > 0) {
+      const counts: Record<string, number> = {};
+      for (const bId of batchIds) {
+        const val = counter.byBatchVerified[bId] ?? 0;
+        if (val > 0) counts[bId] = val;
+      }
+      if (Object.keys(counts).length > 0) {
+        setCacheItem(cacheKey, counts).catch(() => {});
+        return counts;
+      }
+    }
+  }
 
   const counts: Record<string, number> = {};
+  let anyFailure = false;
   try {
     await Promise.all(
       batchIds.map(async (bId) => {
         try {
+          const variants = getBatchTagVariants(bId);
           const constraints: QueryConstraint[] = [
             where("status", "==", "published"),
-            where("tags", "array-contains", bId),
+            where("tags", "array-contains-any", variants),
           ];
           if (verifiedOnly) {
             constraints.push(where("adminVerified", "==", true));
           }
-          const snap = await getCountFromServer(
-            query(questionsCol(), ...constraints)
-          );
+          const snap = await getCountFromServer(query(questionsCol(), ...constraints));
           const c = snap.data().count;
           if (typeof c === "number" && c > 0) {
             counts[bId] = c;
           }
         } catch (bErr) {
+          anyFailure = true;
           console.warn(`Batch count query failed for ${bId}:`, bErr);
         }
       })
     );
-    setCacheItem(cacheKey, counts).catch(() => {});
+
+    if (!anyFailure && Object.keys(counts).length > 0) {
+      setCacheItem(cacheKey, counts).catch(() => {});
+    }
   } catch (error) {
     console.error("Error fetching batch question counts:", error);
   }
@@ -686,6 +839,11 @@ export async function getBatchQuestionCounts(
 }
 
 export async function getTotalVerifiedQuestionCount(examId?: string): Promise<number> {
+  const counter = await getSystemQuestionStatsCounter();
+  if (counter && counter.totalVerified > 0) {
+    return examId ? (counter.byExamVerified[examId] ?? counter.totalVerified) : counter.totalVerified;
+  }
+
   try {
     const constraints: QueryConstraint[] = [
       where("status", "==", "published"),
@@ -705,6 +863,21 @@ export async function getTotalVerifiedQuestionCount(examId?: string): Promise<nu
 export async function getSubjectVerificationStats(
   subjectIds: string[]
 ): Promise<Record<string, { total: number; verified: number; unverified: number }>> {
+  const counter = await getSystemQuestionStatsCounter();
+  if (counter && Object.keys(counter.bySubjectTotal).length > 0) {
+    const stats: Record<string, { total: number; verified: number; unverified: number }> = {};
+    for (const subId of subjectIds) {
+      const total = counter.bySubjectTotal[subId] ?? 0;
+      const verified = counter.bySubjectVerified[subId] ?? 0;
+      stats[subId] = {
+        total,
+        verified,
+        unverified: Math.max(0, total - verified),
+      };
+    }
+    return stats;
+  }
+
   const stats: Record<string, { total: number; verified: number; unverified: number }> = {};
   try {
     await Promise.all(
@@ -768,8 +941,7 @@ export async function seedSampleQuestions(adminUserId: string = "system"): Promi
 }
 
 /**
- * Fetches related questions for SEO internal linking and user exploration.
- * Matches by subjectId first, with fallback to examId or general published questions.
+ * Fetches related verified questions for SEO internal linking.
  */
 export async function getRelatedQuestions(
   question: Question,
@@ -778,6 +950,7 @@ export async function getRelatedQuestions(
   try {
     const constraints: QueryConstraint[] = [
       where("status", "==", "published"),
+      where("adminVerified", "==", true),
     ];
 
     if (question.subjectId) {
@@ -796,12 +969,12 @@ export async function getRelatedQuestions(
       .filter((item) => item.id !== question.id)
       .slice(0, limitCount);
 
-    // If fewer than 2 related questions found by subject, fallback to same exam
     if (related.length < 2 && question.examId && question.subjectId) {
       const fallbackSnap = await getDocs(
         query(
           questionsCol(),
           where("status", "==", "published"),
+          where("adminVerified", "==", true),
           where("examId", "==", question.examId),
           limit(limitCount + 2)
         )
@@ -820,13 +993,14 @@ export async function getRelatedQuestions(
 }
 
 /**
- * Fetches lightweight question metadata (id and last modified timestamp) for dynamic sitemap generation.
+ * Fetches lightweight verified question metadata for dynamic sitemap generation.
  */
 export async function getQuestionsForSitemap(): Promise<Array<{ id: string; lastModified: Date }>> {
   try {
     const q = query(
       questionsCol(),
       where("status", "==", "published"),
+      where("adminVerified", "==", true),
       orderBy(documentId())
     );
     const snap = await getDocs(q);
@@ -834,13 +1008,9 @@ export async function getQuestionsForSitemap(): Promise<Array<{ id: string; last
     return snap.docs.map((docSnap) => {
       const data = docSnap.data();
       let lastModified = now;
-      if (data.updatedAt?.toDate) {
-        lastModified = data.updatedAt.toDate();
-      } else if (data.updatedAt) {
-        const d = new Date(data.updatedAt);
-        if (!isNaN(d.getTime())) lastModified = d;
-      } else if (data.createdAt?.toDate) {
-        lastModified = data.createdAt.toDate();
+      const updatedMs = timestampToMillis(data.updatedAt) || timestampToMillis(data.createdAt);
+      if (updatedMs > 0) {
+        lastModified = new Date(updatedMs);
       }
       return {
         id: docSnap.id,
@@ -852,4 +1022,3 @@ export async function getQuestionsForSitemap(): Promise<Array<{ id: string; last
     return [];
   }
 }
-

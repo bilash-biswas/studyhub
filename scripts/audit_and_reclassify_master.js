@@ -185,7 +185,7 @@ function cleanAndWrapMath(raw) {
     try {
       katex.renderToString(core, { throwOnError: true, strict: false });
       return chunk.slice(0, start) + '$' + core + '$' + chunk.slice(end);
-    } catch (e) {
+    } catch {
       return chunk.replace(/(\\(?:frac|sqrt)(?:\[[^\]]*\])?\{[^{}]*\}(?:\{[^{}]*\})?|\\(?:le|ge|ne|pm|angle\s*[A-Za-z]+|log(?:_\{[^{}]*\}|_[a-zA-Z0-9]+)?)|[a-zA-Z0-9)]+\^(?:\{[^{}]*\}|[0-9a-zA-Z+\-]+))/g, '$$$1$$');
     }
   });
@@ -542,7 +542,7 @@ rawData.forEach((item, index) => {
     for (const m of matches) {
       try {
         katex.renderToString(m.slice(1, -1), { throwOnError: true, strict: false });
-      } catch (err) {
+      } catch {
         katexErrors++;
       }
     }

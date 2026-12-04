@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Bookmark,
   ChevronLeft,
@@ -11,6 +11,7 @@ import {
   Sparkles,
   Flame,
   ArrowRight,
+  LogOut,
 } from "lucide-react";
 import { Question, AttemptAnswer } from "@/types";
 import { MathText } from "@/components/ui/math-text";
@@ -58,15 +59,50 @@ export function DailyRunner({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [copiedExplanation, setCopiedExplanation] = useState(false);
 
-  // Time tracking
-  const startTimeRef = useRef<number>(Date.now());
-  const questionStartTimeRef = useRef<number>(Date.now());
+  const startTimeRef = useRef<number>(0);
+  const questionStartTimeRef = useRef<number>(0);
   const timePerQuestionRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const now = Date.now();
+    startTimeRef.current = now;
+    questionStartTimeRef.current = now;
+  }, []);
 
   const currentQuestion = questions[currentIndex];
   const totalQuestions = questions.length;
 
-  // Keyboard navigation: 1,2,3,4 or A,B,C,D; ArrowLeft/Right
+  const handleIndexChange = useCallback(
+    (newIndex: number) => {
+      if (newIndex < 0 || newIndex >= totalQuestions || newIndex === currentIndex || !currentQuestion) return;
+
+      const now = Date.now();
+      const timeSpent = questionStartTimeRef.current > 0
+        ? Math.max(1, Math.round((now - questionStartTimeRef.current) / 1000))
+        : 1;
+      timePerQuestionRef.current[currentQuestion.id] =
+        (timePerQuestionRef.current[currentQuestion.id] || 0) + timeSpent;
+
+      questionStartTimeRef.current = now;
+      setCurrentIndex(newIndex);
+    },
+    [totalQuestions, currentIndex, currentQuestion]
+  );
+
+  const handleOptionSelect = useCallback(
+    (optionId: string) => {
+      if (!currentQuestion || isSubmitting) return;
+      if (selectedAnswers[currentQuestion.id]) return;
+
+      setSelectedAnswers((prev) => ({
+        ...prev,
+        [currentQuestion.id]: optionId,
+      }));
+    },
+    [currentQuestion, isSubmitting, selectedAnswers]
+  );
+
+  // Keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -81,10 +117,10 @@ export function DailyRunner({
 
       const key = e.key.toLowerCase();
       const keyMap: Record<string, number> = {
-        "1": 0, "a": 0,
-        "2": 1, "b": 1,
-        "3": 2, "c": 2,
-        "4": 3, "d": 3,
+        "1": 0, a: 0,
+        "2": 1, b: 1,
+        "3": 2, c: 2,
+        "4": 3, d: 3,
       };
 
       if (key in keyMap) {
@@ -109,47 +145,30 @@ export function DailyRunner({
           e.preventDefault();
           handleIndexChange(currentIndex - 1);
         }
-        return;
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentIndex, totalQuestions, currentQuestion, isSubmitting, selectedAnswers]);
+  }, [currentIndex, totalQuestions, currentQuestion, isSubmitting, handleOptionSelect, handleIndexChange]);
 
   // Check bookmark status
   useEffect(() => {
+    let active = true;
     async function checkCurrentBookmark() {
       if (!user || !currentQuestion) return;
       if (bookmarkedMap[currentQuestion.id] === undefined) {
         const isBm = await isQuestionBookmarked(user.uid, currentQuestion.id);
-        setBookmarkedMap((prev) => ({ ...prev, [currentQuestion.id]: isBm }));
+        if (active) {
+          setBookmarkedMap((prev) => ({ ...prev, [currentQuestion.id]: isBm }));
+        }
       }
     }
     checkCurrentBookmark();
+    return () => {
+      active = false;
+    };
   }, [currentQuestion, user, bookmarkedMap]);
-
-  const handleIndexChange = (newIndex: number) => {
-    if (newIndex < 0 || newIndex >= totalQuestions || newIndex === currentIndex) return;
-
-    const timeSpent = Math.max(1, Math.round((Date.now() - questionStartTimeRef.current) / 1000));
-    timePerQuestionRef.current[currentQuestion.id] =
-      (timePerQuestionRef.current[currentQuestion.id] || 0) + timeSpent;
-
-    questionStartTimeRef.current = Date.now();
-    setCurrentIndex(newIndex);
-  };
-
-  const handleOptionSelect = (optionId: string) => {
-    if (!currentQuestion) return;
-    // Don't allow changing answer once selected to enforce instant learning
-    if (selectedAnswers[currentQuestion.id]) return;
-
-    setSelectedAnswers((prev) => ({
-      ...prev,
-      [currentQuestion.id]: optionId,
-    }));
-  };
 
   const handleToggleBookmark = async () => {
     if (!user || !currentQuestion) return;
@@ -162,20 +181,26 @@ export function DailyRunner({
   };
 
   const handleSubmit = async () => {
-    if (isSubmitting) return;
+    if (!currentQuestion || isSubmitting) return;
     setIsSubmitting(true);
 
-    const timeSpent = Math.max(1, Math.round((Date.now() - questionStartTimeRef.current) / 1000));
+    const now = Date.now();
+    const timeSpent = questionStartTimeRef.current > 0
+      ? Math.max(1, Math.round((now - questionStartTimeRef.current) / 1000))
+      : 1;
     timePerQuestionRef.current[currentQuestion.id] =
       (timePerQuestionRef.current[currentQuestion.id] || 0) + timeSpent;
 
-    const totalDurationSeconds = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
+    const totalDurationSeconds = startTimeRef.current > 0
+      ? Math.max(1, Math.round((now - startTimeRef.current) / 1000))
+      : 1;
 
     const attemptAnswers: AttemptAnswer[] = questions.map((q) => {
       const chosen = selectedAnswers[q.id] || null;
       const isCorrect = chosen === q.correctOptionId;
       return {
         questionId: q.id,
+        subjectId: q.subjectId,
         selectedOptionId: chosen,
         correctOptionId: q.correctOptionId,
         isCorrect,
@@ -217,19 +242,33 @@ export function DailyRunner({
     <div className="space-y-5 max-w-3xl mx-auto">
       {/* 5-Step Animated Stepper Bar */}
       <div className="bg-white dark:bg-[#111827] rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-xs">
-        <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 mb-3 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 mb-3 px-1">
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
-            <span>দৈনিক ব্রেন টিজার (৫টি বিষয়)</span>
+            <span>
+              দৈনিক ব্রেন টিজার (৫টি বিষয়){dateTitle ? ` • ${dateTitle}` : ""}
+            </span>
           </div>
-          <span className="text-[11px] font-semibold text-slate-400">
-            {toBnDigits(answeredCount)} / {toBnDigits(totalQuestions)} সম্পন্ন
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] font-semibold text-slate-400">
+              {toBnDigits(answeredCount)} / {toBnDigits(totalQuestions)} সম্পন্ন
+            </span>
+            {onExit && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onExit}
+                className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 h-7 px-2"
+              >
+                <LogOut className="h-3 w-3 mr-1" />
+                বের হন
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* The 5 Steps */}
         <div className="relative flex items-center justify-between">
-          {/* Background Connector Bar */}
           <div className="absolute left-6 right-6 top-4 -translate-y-1/2 h-1 bg-slate-100 dark:bg-slate-800 z-0" />
 
           {questions.map((q, idx) => {
@@ -238,15 +277,16 @@ export function DailyRunner({
             const isAnswered = Boolean(chosen);
             const isCorrect = isAnswered && chosen === q.correctOptionId;
             const isWrong = isAnswered && !isCorrect;
+
             const sub = DAILY_SUBJECT_INFO[q.subjectId] || { shortBn: `প্রশ্ন ${idx + 1}` };
 
             return (
-              <div
+              <button
                 key={q.id}
+                type="button"
                 onClick={() => handleIndexChange(idx)}
-                className="relative z-10 flex flex-col items-center gap-1.5 cursor-pointer group"
+                className="relative z-10 flex flex-col items-center gap-1.5 cursor-pointer group bg-transparent border-0 p-0"
               >
-                {/* Step Circle */}
                 <div
                   className={`h-8 w-8 sm:h-9 sm:w-9 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-200 ${
                     isCurrent
@@ -267,7 +307,6 @@ export function DailyRunner({
                   )}
                 </div>
 
-                {/* Subject Label */}
                 <span
                   className={`text-[10px] sm:text-[11px] font-medium transition-colors ${
                     isCurrent
@@ -277,7 +316,7 @@ export function DailyRunner({
                 >
                   {sub.shortBn}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -285,16 +324,13 @@ export function DailyRunner({
 
       {/* Main Question Card */}
       <div className="bg-white dark:bg-[#111827] rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-7 shadow-xs space-y-5">
-        {/* Top Badges Row */}
         <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Subject Pillar Badge */}
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-[#818CF8] border border-indigo-200/80 dark:border-indigo-800/80 shadow-2xs">
               <span>{currentSubjectInfo.icon}</span>
               <span>{currentSubjectInfo.nameBn}</span>
             </span>
 
-            {/* BCS Source / Year Tag */}
             {currentQuestion.source && (
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800">
                 {currentQuestion.source}
@@ -302,11 +338,11 @@ export function DailyRunner({
             )}
           </div>
 
-          {/* Bookmark Button */}
           {user && (
             <button
               type="button"
               onClick={handleToggleBookmark}
+              aria-label={isCurrentBookmarked ? "বুকমার্ক সরান" : "বুকমার্ক করুন"}
               className={`p-2 rounded-xl border text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
                 isCurrentBookmarked
                   ? "bg-[#EEF2FF] border-[#4F46E5] text-[#4F46E5] dark:bg-[#312E81] dark:border-[#818CF8] dark:text-[#A5B4FC]"
@@ -319,7 +355,6 @@ export function DailyRunner({
           )}
         </div>
 
-        {/* Question Prompt */}
         <div className="text-base sm:text-lg font-medium text-slate-900 dark:text-slate-100 leading-relaxed pt-1">
           <span className="font-bold text-[#4F46E5] dark:text-[#818CF8] mr-2">
             প্রশ্ন {toBnDigits(currentIndex + 1)}.
@@ -327,7 +362,6 @@ export function DailyRunner({
           <MathText text={currentQuestion.question} />
         </div>
 
-        {/* Options List */}
         <div className="space-y-3 pt-1">
           {currentQuestion.options.map((option, optIdx) => {
             const isSelected = currentSelectedOptionId === option.id;
@@ -360,19 +394,16 @@ export function DailyRunner({
                 disabled={isCurrentAnswered}
                 className={`w-full text-left p-3.5 sm:p-4 rounded-xl border flex items-center gap-3.5 transition-all cursor-pointer ${containerStyle}`}
               >
-                {/* Option Letter Badge (ক, খ, গ, ঘ) */}
                 <span
                   className={`h-7 w-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 uppercase transition-colors ${badgeStyle}`}
                 >
                   {OPTION_LABELS_BN[optIdx] || option.id}
                 </span>
 
-                {/* Option text */}
                 <div className="flex-1 text-xs sm:text-sm leading-relaxed">
                   <MathText text={option.text} />
                 </div>
 
-                {/* Instant Feedback Status Icon */}
                 {isCurrentAnswered && (
                   <>
                     {isCorrectOption && (
@@ -392,7 +423,6 @@ export function DailyRunner({
           })}
         </div>
 
-        {/* Instant Mode Explanation Reveal */}
         {isCurrentAnswered && (
           <div className="p-4 sm:p-5 rounded-xl border-l-4 border-indigo-500 bg-slate-50 dark:bg-slate-900/60 border-y border-r border-slate-200/80 dark:border-slate-800/80 text-xs text-slate-800 dark:text-slate-200 space-y-2 mt-4 animate-in fade-in duration-200">
             <div className="flex items-center justify-between gap-2 font-bold text-indigo-700 dark:text-indigo-400">
@@ -440,7 +470,6 @@ export function DailyRunner({
           </div>
         )}
 
-        {/* Bottom Navigation Controls */}
         <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
           <Button
             variant="outline"

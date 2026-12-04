@@ -1,6 +1,12 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useCallback,
+  useSyncExternalStore,
+} from "react";
 
 export type Theme = "light" | "dark" | "system";
 
@@ -12,57 +18,90 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("system");
-  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
+const themeListeners = new Set<() => void>();
 
-  useEffect(() => {
-    // Read saved preference from localStorage
-    const saved = (localStorage.getItem("medhavi_theme") ||
-      localStorage.getItem("studyhub_theme")) as Theme | null;
-    if (saved && (saved === "light" || saved === "dark" || saved === "system")) {
-      setThemeState(saved);
-    }
-  }, []);
+function notifyThemeListeners() {
+  themeListeners.forEach((listener) => listener());
+}
+
+function subscribeTheme(listener: () => void): () => void {
+  themeListeners.add(listener);
+  if (typeof window !== "undefined") {
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "medhavi_theme" || e.key === "studyhub_theme") {
+        listener();
+      }
+    };
+    mediaQuery.addEventListener("change", listener);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      themeListeners.delete(listener);
+      mediaQuery.removeEventListener("change", listener);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }
+  return () => {
+    themeListeners.delete(listener);
+  };
+}
+
+function getThemeSnapshot(): Theme {
+  if (typeof window === "undefined") return "system";
+  const saved =
+    window.localStorage.getItem("medhavi_theme") ||
+    window.localStorage.getItem("studyhub_theme");
+  if (saved === "light" || saved === "dark" || saved === "system") {
+    return saved;
+  }
+  return "system";
+}
+
+function getServerThemeSnapshot(): Theme {
+  return "system";
+}
+
+function getResolvedThemeSnapshot(): "light" | "dark" {
+  if (typeof window === "undefined") return "light";
+  const current = getThemeSnapshot();
+  if (current === "dark") return "dark";
+  if (current === "light") return "light";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
+
+function getServerResolvedThemeSnapshot(): "light" | "dark" {
+  return "light";
+}
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const theme = useSyncExternalStore(
+    subscribeTheme,
+    getThemeSnapshot,
+    getServerThemeSnapshot
+  );
+  const resolvedTheme = useSyncExternalStore(
+    subscribeTheme,
+    getResolvedThemeSnapshot,
+    getServerResolvedThemeSnapshot
+  );
 
   useEffect(() => {
     const root = document.documentElement;
+    if (resolvedTheme === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+  }, [resolvedTheme]);
 
-    const applyTheme = () => {
-      let isDark = false;
-      if (theme === "system") {
-        isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      } else {
-        isDark = theme === "dark";
-      }
-
-      setResolvedTheme(isDark ? "dark" : "light");
-
-      if (isDark) {
-        root.classList.add("dark");
-      } else {
-        root.classList.remove("dark");
-      }
-    };
-
-    applyTheme();
-
-    // Listen to OS system changes if in system mode
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleChange = () => {
-      if (theme === "system") {
-        applyTheme();
-      }
-    };
-
-    mediaQuery.addEventListener("change", handleChange);
-    return () => mediaQuery.removeEventListener("change", handleChange);
-  }, [theme]);
-
-  const setTheme = (newTheme: Theme) => {
-    setThemeState(newTheme);
-    localStorage.setItem("medhavi_theme", newTheme);
-  };
+  const setTheme = useCallback((newTheme: Theme) => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("medhavi_theme", newTheme);
+      notifyThemeListeners();
+    }
+  }, []);
 
   return (
     <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>

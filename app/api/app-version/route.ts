@@ -1,19 +1,20 @@
 import { NextResponse } from "next/server";
+import { APP_RELEASE_META } from "@/lib/constants/site";
 
 export async function GET() {
   return NextResponse.json(
     {
-      latestVersion: "1.0.10",
-      latestBuildNumber: 11,
-      minSupportedBuildNumber: 1,
-      apkUrl: "https://medhavi-nine.vercel.app/downloads/medhavi-app.apk",
-      apkSize: "59.0 MB",
-      forceUpdate: false,
-      releaseNotesBn:
-        "• দৈনিক চ্যালেঞ্জের ফলাফল ও আসল স্কোর লোডিং সমস্যার সমাধান\n• 'পুনরায় অনুশীলন করুন' বাটন সংযোজন (দৈনিক চ্যালেঞ্জ যেকোনো সময় রিভিউ ও প্র্যাকটিস করার সুবিধা)\n• KaTeX সমীকরণ ও ব্যাখ্যা প্রদর্শন উন্নতকরণ",
-      releaseNotesEn:
-        "• Fixed Daily Challenge result loading & score synchronization bug\n• Added 'Practice Again' feature allowing candidates to review and test anytime\n• KaTeX equations and Bengali explanations rendered smoothly",
-      publishedAt: new Date().toISOString(),
+      latestVersion: APP_RELEASE_META.latestVersion,
+      latestBuildNumber: APP_RELEASE_META.latestBuildNumber,
+      minSupportedBuildNumber: APP_RELEASE_META.minSupportedBuildNumber,
+      apkUrl: APP_RELEASE_META.apkUrl,
+      apkSize: APP_RELEASE_META.apkSize,
+      apkFileSizeBytes: APP_RELEASE_META.apkFileSizeBytes,
+      apkSha256: APP_RELEASE_META.apkSha256,
+      forceUpdate: APP_RELEASE_META.forceUpdate,
+      releaseNotesBn: APP_RELEASE_META.releaseNotesBn,
+      releaseNotesEn: APP_RELEASE_META.releaseNotesEn,
+      publishedAt: APP_RELEASE_META.publishedAt,
     },
     {
       headers: {

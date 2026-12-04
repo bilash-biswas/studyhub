@@ -12,8 +12,6 @@ export function Skeleton({
 }: SkeletonProps) {
   return (
     <div
-      role="status"
-      aria-busy="true"
       aria-hidden="true"
       className={cn(
         "rounded-md bg-slate-200/80 dark:bg-slate-800/80",

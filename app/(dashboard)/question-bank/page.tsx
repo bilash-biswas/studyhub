@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { useRouter } from "next/navigation";
-import { Question, Exam, Subject } from "@/types";
+import React, { Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Question, Subject, QuestionDifficulty } from "@/types";
 import {
   getQuestions,
   getSubjectQuestionCounts,
@@ -30,31 +30,36 @@ import {
   EyeOff,
   Filter,
   X,
-  Sparkles,
   Bookmark,
   Printer,
-  SlidersHorizontal,
 } from "lucide-react";
 
-export default function QuestionBankStudyPage() {
+function QuestionBankStudyContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user } = useAuth();
   const { lang, t, n } = useLanguage();
 
   // Core Data State
   const [questions, setQuestions] = useState<Question[]>([]);
-  const [exams, setExams] = useState<Exam[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [subjectCounts, setSubjectCounts] = useState<Record<string, number>>({});
   const [batchCounts, setBatchCounts] = useState<Record<string, number>>({});
   const [totalVerifiedCount, setTotalVerifiedCount] = useState<number>(0);
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
-  // Filter State
-  const [selectedExamId, setSelectedExamId] = useState<string>("exam_bcs");
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>("");
-  const [selectedBatchTag, setSelectedBatchTag] = useState<string>("");
+  // Filter State (initialized from URL query params when navigated from SEO / topic links)
+  const [selectedExamId, setSelectedExamId] = useState<string>(
+    () => searchParams.get("examId") || "exam_bcs"
+  );
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
+    () => searchParams.get("subjectId") || ""
+  );
+  const [selectedBatchTag, setSelectedBatchTag] = useState<string>(
+    () => searchParams.get("batch") || ""
+  );
   const [selectedBatchEra, setSelectedBatchEra] = useState<"all" | "recent" | "classic">("all");
   const [selectedDifficulty, setSelectedDifficulty] = useState<string>("all");
   const [bookmarkOnly, setBookmarkOnly] = useState<boolean>(false);
@@ -103,14 +108,15 @@ export default function QuestionBankStudyPage() {
     }
   };
 
-  // 1. Initial Load: Fetch Exams & Bookmarks
+  // 1. Initial Load: Fetch Exams fallback & Bookmarks
   useEffect(() => {
     async function init() {
       try {
-        const examList = await getExams();
-        setExams(examList);
-        if (examList.length > 0 && !selectedExamId) {
-          setSelectedExamId(examList[0].id);
+        if (!selectedExamId) {
+          const examList = await getExams();
+          if (examList.length > 0) {
+            setSelectedExamId(examList[0].id);
+          }
         }
 
         if (user) {
@@ -132,8 +138,8 @@ export default function QuestionBankStudyPage() {
         console.error("Error initializing question bank:", err);
       }
     }
-    init();
-  }, [user]);
+    void init();
+  }, [user, selectedExamId]);
 
   // 2. Load Subjects, Live Question Counts & Batch Counts dynamically from Firestore
   useEffect(() => {
@@ -235,17 +241,18 @@ export default function QuestionBankStudyPage() {
   const fetchQuestionsForPage = useCallback(
     async (page: number, lastDoc: DocumentSnapshot | null = null) => {
       setLoading(true);
+      setFetchError(null);
       try {
         const filters: QuestionFilters = {
           status: "published",
-          adminVerified: true, // User requirement: strictly only show admin-verified questions
+          adminVerified: true,
         };
 
         if (selectedExamId) filters.examId = selectedExamId;
         if (selectedSubjectId) filters.subjectId = selectedSubjectId;
         if (selectedBatchTag) filters.tag = selectedBatchTag;
         if (selectedDifficulty && selectedDifficulty !== "all") {
-          filters.difficulty = selectedDifficulty as any;
+          filters.difficulty = selectedDifficulty as QuestionDifficulty;
         }
 
         const res = await getQuestions(filters, pageSize, lastDoc);
@@ -261,18 +268,22 @@ export default function QuestionBankStudyPage() {
         }
       } catch (err) {
         console.error("Error fetching questions:", err);
+        setFetchError(t("প্রশ্ন লোড করতে সমস্যা হয়েছে।", "Could not load questions."));
       } finally {
         setLoading(false);
       }
     },
-    [selectedExamId, selectedSubjectId, selectedBatchTag, selectedDifficulty]
+    [selectedExamId, selectedSubjectId, selectedBatchTag, selectedDifficulty, t]
   );
 
   // Trigger fetch when primary filters change
   useEffect(() => {
-    setCurrentPage(1);
-    setPageDocSnapshots([]);
-    fetchQuestionsForPage(1, null);
+    const timer = window.setTimeout(() => {
+      setCurrentPage(1);
+      setPageDocSnapshots([]);
+      void fetchQuestionsForPage(1, null);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchQuestionsForPage]);
 
   // Handle Page Advance
@@ -508,6 +519,7 @@ export default function QuestionBankStudyPage() {
           {selectedExamId === "exam_bcs" && (
             <div className="shrink-0 flex items-center gap-1.5">
               <select
+                aria-label={t("বিসিএস ব্যাচ নির্বাচন করুন", "Select BCS Batch")}
                 value={selectedBatchTag}
                 onChange={(e) => setSelectedBatchTag(e.target.value)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-full border transition-all cursor-pointer ${
@@ -807,7 +819,7 @@ export default function QuestionBankStudyPage() {
             )}
             {searchQuery.trim() && (
               <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-medium">
-                "{searchQuery.trim()}"
+                &ldquo;{searchQuery.trim()}&rdquo;
               </span>
             )}
             <span className="text-slate-400">•</span>
@@ -847,7 +859,14 @@ export default function QuestionBankStudyPage() {
       </div>
 
       {/* 6. Study Question Cards Stream */}
-      {loading ? (
+      {fetchError ? (
+        <div className="bg-red-50 dark:bg-red-950/40 rounded-xl border border-red-200 dark:border-red-900/60 p-8 text-center space-y-3">
+          <p className="text-sm font-semibold text-red-700 dark:text-red-300">{fetchError}</p>
+          <Button onClick={() => fetchQuestionsForPage(currentPage, null)} size="sm" variant="outline" className="text-xs">
+            {t("পুনরায় চেষ্টা করুন", "Retry")}
+          </Button>
+        </div>
+      ) : loading ? (
         <QuestionCardSkeleton count={4} density={density} />
       ) : displayedQuestions.length === 0 ? (
         <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-12 text-center space-y-3">
@@ -890,7 +909,7 @@ export default function QuestionBankStudyPage() {
 
       {/* 4. Minimal Cursor Pagination Footer */}
       {!loading && questions.length > 0 && (
-        <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-3 shadow-2xs flex items-center justify-between gap-4">
+        <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-3 shadow-2xs flex items-center justify-between gap-4 print:hidden">
           <Button
             type="button"
             variant="ghost"
@@ -924,5 +943,13 @@ export default function QuestionBankStudyPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function QuestionBankStudyPage() {
+  return (
+    <Suspense fallback={<QuestionCardSkeleton count={4} />}>
+      <QuestionBankStudyContent />
+    </Suspense>
   );
 }

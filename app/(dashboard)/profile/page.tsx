@@ -10,19 +10,15 @@ import { userDoc } from "@/lib/firebase/firestore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  User,
   Flame,
   Award,
-  Target,
   CheckCircle2,
-  Calendar,
   LogOut,
   Mail,
-  ShieldCheck,
   Edit2,
-  Check,
   AlertCircle,
 } from "lucide-react";
+import { getErrorMessage } from "@/types";
 import { calculateAccuracy } from "@/lib/calculations/accuracy";
 import { getEffectiveUserStreak } from "@/lib/calculations/streak";
 
@@ -52,11 +48,18 @@ export default function ProfilePage() {
       await updateDoc(userDoc(user.uid), {
         name: name.trim(),
       });
-      setSuccessMsg("Profile updated successfully!");
+      setSuccessMsg(
+        t("প্রোফাইল সফলভাবে আপডেট হয়েছে!", "Profile updated successfully!")
+      );
       setIsEditing(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Failed to update profile:", err);
-      setErrorMsg(err?.message || "Failed to update profile.");
+      setErrorMsg(
+        getErrorMessage(
+          err,
+          t("প্রোফাইল আপডেট করা যায়নি।", "Failed to update profile.")
+        )
+      );
     } finally {
       setIsSaving(false);
     }

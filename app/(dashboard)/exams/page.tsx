@@ -2,13 +2,9 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { MockTest, Exam } from "@/types";
-import {
-  getMockTests,
-  seedSampleMockTests,
-} from "@/lib/services/mock-test-service";
+import { MockTest, Exam, getErrorMessage } from "@/types";
+import { getMockTests } from "@/lib/services/mock-test-service";
 import { getExams } from "@/lib/services/exam-service";
-import { getQuestions } from "@/lib/services/question-service";
 import { generateBpscStandardQuestions } from "@/lib/services/mock-test-generator";
 import { useLanguage } from "@/lib/context/language-context";
 import { ExamCatalogSkeleton } from "@/components/ui/skeletons";
@@ -17,10 +13,7 @@ import {
   Timer,
   AlertTriangle,
   Sparkles,
-  CheckCircle2,
-  Clock,
   ArrowRight,
-  ShieldCheck,
   Award,
   Search,
 } from "lucide-react";
@@ -34,14 +27,16 @@ export default function MockExamsCatalogPage() {
   const [selectedExamId, setSelectedExamId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isGeneratingMock, setIsGeneratingMock] = useState(false);
 
   const handleStartOfficialBpscMock = async () => {
     setIsGeneratingMock(true);
+    setErrorMsg(null);
     try {
       const { questions } = await generateBpscStandardQuestions();
       if (questions.length === 0) {
-        alert(t("প্রশ্ন লোড করা যায়নি। পুনরায় চেষ্টা করুন।", "Failed to load test questions. Please try again."));
+        setErrorMsg(t("প্রশ্ন লোড করা যায়নি। পুনরায় চেষ্টা করুন।", "Failed to load verified test questions. Please try again."));
         return;
       }
 
@@ -61,9 +56,9 @@ export default function MockExamsCatalogPage() {
         sessionStorage.setItem(`session_${sessionId}`, JSON.stringify(config));
       }
       router.push(`/practice/${sessionId}`);
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("Error generating official BPSC mock:", err);
-      alert("Failed to start official mock test.");
+      setErrorMsg(getErrorMessage(err, "Failed to start official mock test."));
     } finally {
       setIsGeneratingMock(false);
     }
@@ -72,6 +67,7 @@ export default function MockExamsCatalogPage() {
   useEffect(() => {
     async function loadCatalog() {
       setLoading(true);
+      setErrorMsg(null);
       try {
         const [testList, examList] = await Promise.all([
           getMockTests(),
@@ -79,19 +75,10 @@ export default function MockExamsCatalogPage() {
         ]);
 
         setExams(examList);
-
-        if (testList.length === 0) {
-          // Auto-seed sample tests
-          const qRes = await getQuestions({ status: "published", adminVerified: true }, 50);
-          const qIds = qRes.questions.map((q) => q.id);
-          await seedSampleMockTests(qIds);
-          const seeded = await getMockTests();
-          setMockTests(seeded);
-        } else {
-          setMockTests(testList);
-        }
-      } catch (err) {
+        setMockTests(testList);
+      } catch (err: unknown) {
         console.error("Error loading mock test catalog:", err);
+        setErrorMsg(getErrorMessage(err, "Failed to load mock exams."));
       } finally {
         setLoading(false);
       }
@@ -128,6 +115,11 @@ export default function MockExamsCatalogPage() {
   return (
     <div className="w-full space-y-6 pb-20">
       {/* Header Banner */}
+      {errorMsg && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
+          {errorMsg}
+        </div>
+      )}
       <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">

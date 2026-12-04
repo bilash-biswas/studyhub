@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -13,26 +13,40 @@ import {
   QrCode,
 } from "lucide-react";
 import { useLanguage } from "@/lib/context/language-context";
+import {
+  APP_RELEASE_META,
+  DEFAULT_VERIFIED_QUESTION_COUNT,
+  SITE_URL,
+  formatCountPlusBn,
+  formatCountPlusEn,
+} from "@/lib/constants/site";
 
 interface MobileAppDownloadProps {
   variant?: "card" | "banner" | "compact";
   className?: string;
+  verifiedCount?: number;
 }
+
+const subscribeNoop = () => () => {};
+const getClientOrigin = () =>
+  typeof window !== "undefined" ? window.location.origin : SITE_URL;
+const getServerOrigin = () => SITE_URL;
 
 export function MobileAppDownload({
   variant = "card",
   className = "",
+  verifiedCount = DEFAULT_VERIFIED_QUESTION_COUNT,
 }: MobileAppDownloadProps) {
   const { t } = useLanguage();
   const [copied, setCopied] = useState(false);
-  const [origin, setOrigin] = useState("https://medhavi-nine.vercel.app");
+  const origin = useSyncExternalStore(
+    subscribeNoop,
+    getClientOrigin,
+    getServerOrigin
+  );
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setOrigin(window.location.origin);
-    }
-  }, []);
-
+  const countBn = formatCountPlusBn(verifiedCount);
+  const countEn = formatCountPlusEn(verifiedCount);
   const downloadLandingUrl = `${origin}/download`;
   const directApkUrl = `${origin}/downloads/medhavi-app.apk`;
 
@@ -89,8 +103,8 @@ export function MobileAppDownload({
               <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>
                 {t(
-                  "নতুন রিলিজ • অ্যান্ড্রয়েড APK v1.0.0",
-                  "New Release • Android APK v1.0.0"
+                  `নতুন রিলিজ • অ্যান্ড্রয়েড APK v${APP_RELEASE_META.latestVersion}`,
+                  `New Release • Android APK v${APP_RELEASE_META.latestVersion}`
                 )}
               </span>
             </div>
@@ -102,8 +116,8 @@ export function MobileAppDownload({
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 max-w-xl">
               {t(
-                "১০ম থেকে ৫০তম বিসিএসের ৫,৪২৩+ ভেরিফাইড প্রশ্ন ব্যাংক, নির্ভুল ব্যাখ্যা, লাইভ মক টেস্ট, পুশ নোটিফিকেশন এবং ডার্ক মোড সহ সম্পূর্ণ বিনামূল্যে আপনার ফোনে ইন্সটল করুন।",
-                "Install on your Android phone for free — featuring 5,423+ verified 10th–50th BCS questions, detailed explanations, live mock tests, push alerts, and dark mode."
+                `১০ম থেকে ৫০তম বিসিএসের ${countBn} ভেরিফাইড প্রশ্ন ব্যাংক, নির্ভুল ব্যাখ্যা, লাইভ মক টেস্ট, পুশ নোটিফিকেশন এবং ডার্ক মোড সহ সম্পূর্ণ বিনামূল্যে আপনার ফোনে ইন্সটল করুন।`,
+                `Install on your Android phone for free — featuring ${countEn} verified 10th–50th BCS questions, detailed explanations, live mock tests, push alerts, and dark mode.`
               )}
             </p>
 
@@ -112,13 +126,16 @@ export function MobileAppDownload({
                 {t("✓ ১০ম-৫০তম বিসিএস", "✓ 10th–50th BCS")}
               </span>
               <span className="text-xs px-2.5 py-1 bg-white/80 dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium">
-                {t("✓ অফলাইন বুকমার্ক", "✓ Smart Bookmarks")}
+                {t("✓ অফলাইন প্রশ্ন ব্যাংক", "✓ Offline Question Bank")}
               </span>
               <span className="text-xs px-2.5 py-1 bg-white/80 dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium">
                 {t("✓ ভুল ব্যাংক ও স্ট্রিক", "✓ Mistake Vault & Streak")}
               </span>
               <span className="text-xs px-2.5 py-1 bg-white/80 dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium">
-                {t("✓ সাইজ: ৫৮.৫ MB", "✓ Size: 58.5 MB")}
+                {t(
+                  `✓ সাইজ: ${APP_RELEASE_META.apkSize}`,
+                  `✓ Size: ${APP_RELEASE_META.apkSize}`
+                )}
               </span>
             </div>
 
@@ -172,10 +189,7 @@ export function MobileAppDownload({
             <div className="flex items-center gap-1.5 mt-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
               <QrCode className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>
-                {t(
-                  "মোবাইল ক্যামেরা দিয়ে স্ক্যান করুন",
-                  "Scan with Phone Camera"
-                )}
+                {t("মোবাইল ক্যামেরা দিয়ে স্ক্যান করুন", "Scan with Phone Camera")}
               </span>
             </div>
             <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
@@ -196,7 +210,6 @@ export function MobileAppDownload({
       className={`rounded-xl border border-indigo-100 dark:border-slate-800 bg-gradient-to-b from-indigo-50/50 to-white dark:from-slate-900/80 dark:to-[#0F172A] p-4 sm:p-5 shadow-xs ${className}`}
     >
       <div className="flex items-start gap-4">
-        {/* QR Code Box */}
         <div className="p-2 bg-white rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs shrink-0">
           <QRCodeSVG
             value={downloadLandingUrl}
@@ -207,12 +220,14 @@ export function MobileAppDownload({
           />
         </div>
 
-        {/* Content */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 mb-1">
             <Smartphone className="h-3.5 w-3.5" />
             <span>
-              {t("মোবাইল অ্যাপ • APK v1.0.0", "Mobile App • APK v1.0.0")}
+              {t(
+                `মোবাইল অ্যাপ • APK v${APP_RELEASE_META.latestVersion}`,
+                `Mobile App • APK v${APP_RELEASE_META.latestVersion}`
+              )}
             </span>
           </div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight leading-snug">
@@ -232,7 +247,10 @@ export function MobileAppDownload({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-xs"
             >
               <Download className="h-3.5 w-3.5" />
-              {t("ডাউনলোড APK (৫৮.৫ MB)", "Download APK (58.5 MB)")}
+              {t(
+                `ডাউনলোড APK (${APP_RELEASE_META.apkSize})`,
+                `Download APK (${APP_RELEASE_META.apkSize})`
+              )}
             </a>
             <button
               type="button"

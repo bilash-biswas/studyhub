@@ -1,43 +1,72 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Question, Exam, Subject, AttemptAnswer } from "@/types";
-import { getQuestions, getQuestionsByIds, seedSampleQuestions } from "@/lib/services/question-service";
+import {
+  Question,
+  Exam,
+  Subject,
+  AttemptAnswer,
+  MockTest,
+  QuestionDifficulty,
+  getErrorMessage,
+} from "@/types";
+import { getQuestions, getQuestionsByIds, QuestionFilters } from "@/lib/services/question-service";
 import { selectQuestions } from "@/lib/calculations/question-selection";
 import { getExamById } from "@/lib/services/exam-service";
 import { getSubjectById } from "@/lib/services/subject-service";
 import { recordAttempt } from "@/lib/services/attempt-service";
 import { useAuth } from "@/hooks/useAuth";
 import { QuestionRunner } from "@/components/practice/question-runner";
+import { ExamRunner } from "@/components/exams/exam-runner";
 import { QuestionCardSkeleton } from "@/components/ui/skeletons";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, AlertCircle } from "lucide-react";
 
+interface StoredSessionConfig {
+  examId?: string;
+  subjectId?: string;
+  batchTag?: string;
+  tag?: string;
+  title?: string;
+  difficulty?: QuestionDifficulty | "all";
+  count: number;
+  feedbackMode: "instant" | "exam";
+  durationMinutes?: number;
+  correctMark?: number;
+  wrongMark?: number;
+  questionIds?: string[];
+}
+
 export default function PracticeSessionPage() {
   const params = useParams();
   const router = useRouter();
-  const { user, refreshProfile } = useAuth();
+  const { user, profile, refreshProfile } = useAuth();
   const sessionId = params.sessionId as string;
 
   const [questions, setQuestions] = useState<Question[]>([]);
   const [exam, setExam] = useState<Exam | null>(null);
   const [subject, setSubject] = useState<Subject | null>(null);
-  const [feedbackMode, setFeedbackMode] = useState<"instant" | "exam">("instant");
+  const [sessionConfig, setSessionConfig] = useState<StoredSessionConfig>({
+    examId: "exam_bcs",
+    difficulty: "all",
+    count: 10,
+    feedbackMode: "instant",
+  });
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     async function initSession() {
       setLoading(true);
+      setErrorMsg(null);
       try {
-        let config = {
+        let config: StoredSessionConfig = {
           examId: "exam_bcs",
-          subjectId: undefined as string | undefined,
-          batchTag: undefined as string | undefined,
-          difficulty: "all" as "easy" | "medium" | "hard" | "all",
+          difficulty: "all",
           count: 10,
-          feedbackMode: "instant" as "instant" | "exam",
+          feedbackMode: "instant",
         };
 
         if (typeof window !== "undefined") {
@@ -51,9 +80,8 @@ export default function PracticeSessionPage() {
           }
         }
 
-        setFeedbackMode(config.feedbackMode);
+        setSessionConfig(config);
 
-        // Fetch Exam and Subject metadata
         if (config.examId) {
           const ex = await getExamById(config.examId);
           setExam(ex);
@@ -63,13 +91,8 @@ export default function PracticeSessionPage() {
           setSubject(sub);
         }
 
-        // If explicit question IDs are provided (e.g. practicing mistakes or bookmarks)
-        if (
-          (config as any).questionIds &&
-          Array.isArray((config as any).questionIds) &&
-          (config as any).questionIds.length > 0
-        ) {
-          const targeted = await getQuestionsByIds((config as any).questionIds);
+        if (Array.isArray(config.questionIds) && config.questionIds.length > 0) {
+          const targeted = await getQuestionsByIds(config.questionIds);
           const verifiedTargeted = targeted.filter((q) => q.adminVerified === true);
           if (verifiedTargeted.length === 0) {
             setErrorMsg("Could not load the targeted practice questions.");
@@ -77,78 +100,100 @@ export default function PracticeSessionPage() {
             setQuestions(verifiedTargeted);
           }
         } else {
-          // Fetch published verified questions matching filters
-          const filters: any = { status: "published", adminVerified: true };
+          const activeTag = config.tag || config.batchTag;
+          const filters: QuestionFilters = { status: "published", adminVerified: true };
           if (config.examId) filters.examId = config.examId;
           if (config.subjectId) filters.subjectId = config.subjectId;
-          if (config.batchTag) filters.tag = config.batchTag;
+          if (activeTag) filters.tag = activeTag;
           if (config.difficulty && config.difficulty !== "all") {
             filters.difficulty = config.difficulty;
           }
 
-          let res = await getQuestions(filters, Math.max(80, config.count * 2));
+          const res = await getQuestions(filters, Math.max(80, config.count * 2));
 
-          // If pool is empty, auto-seed sample questions and refetch
-          if (res.questions.length === 0) {
-            await seedSampleQuestions(user?.uid || "system");
-            res = await getQuestions({ status: "published", adminVerified: true }, 50);
-          }
-
-          // Deterministically select N questions using Fisher-Yates shuffle
           const selected = selectQuestions(res.questions, {
             count: config.count,
             examId: config.examId,
             subjectId: config.subjectId,
             difficulty: config.difficulty,
-            tags: config.batchTag ? [config.batchTag] : undefined,
+            tags: activeTag ? [activeTag] : undefined,
           });
 
           if (selected.length === 0) {
-            setErrorMsg("No questions found matching your selected criteria. Try another subject.");
+            setErrorMsg("No verified questions found matching your selected criteria. Try another subject or filter.");
           } else {
             setQuestions(selected);
           }
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("Session initialization failed:", err);
-        setErrorMsg(err?.message || "Failed to load practice questions.");
+        setErrorMsg(getErrorMessage(err, "Failed to load practice questions."));
       } finally {
         setLoading(false);
       }
     }
 
     initSession();
-  }, [sessionId, user]);
+  }, [sessionId]);
+
+  const isTimedExamSession =
+    sessionConfig.feedbackMode === "exam" &&
+    typeof sessionConfig.durationMinutes === "number" &&
+    sessionConfig.durationMinutes > 0;
+
+  const syntheticMockTest = useMemo<MockTest | null>(() => {
+    if (!isTimedExamSession) return null;
+    return {
+      id: sessionId,
+      examId: sessionConfig.examId || "exam_bcs",
+      title:
+        sessionConfig.title ||
+        exam?.name ||
+        "Timed Official Model Examination",
+      durationMinutes: sessionConfig.durationMinutes || 120,
+      totalQuestions: questions.length,
+      questionIds: questions.map((q) => q.id),
+      correctMark: sessionConfig.correctMark ?? 1,
+      wrongMark: sessionConfig.wrongMark ?? 0.5,
+      passPercentage: 50,
+      isPublished: true,
+      createdAt: null,
+      updatedAt: null,
+    };
+  }, [isTimedExamSession, sessionId, sessionConfig, exam?.name, questions]);
 
   const handleComplete = async (answers: AttemptAnswer[], durationSeconds: number) => {
     if (!user) {
-      router.push("/login");
+      router.push(`/login?redirect=${encodeURIComponent(`/practice/${sessionId}`)}`);
       return;
     }
 
+    setSubmitError(null);
     try {
       const attemptId = await recordAttempt({
         userId: user.uid,
-        examId: exam?.id,
+        displayName: profile?.name || user.displayName || "Candidate",
+        photoURL: profile?.photoURL || user.photoURL || null,
+        examId: exam?.id || sessionConfig.examId,
         subjectId: subject?.id,
-        mode: "practice",
+        mockTestId: isTimedExamSession ? sessionId : undefined,
+        mode: isTimedExamSession ? "exam" : "practice",
         answers,
         durationSeconds,
-        correctMark: 1,
-        wrongMark: 0, // Practice mode has no negative marking
+        correctMark: sessionConfig.correctMark ?? 1,
+        wrongMark: isTimedExamSession ? (sessionConfig.wrongMark ?? 0.5) : 0,
       });
 
       await refreshProfile();
 
-      // Clear session config
       if (typeof window !== "undefined") {
         sessionStorage.removeItem(`session_${sessionId}`);
       }
 
       router.push(`/results/${attemptId}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Failed to record attempt:", err);
-      alert("Error saving practice attempt: " + (err?.message || "Unknown error"));
+      setSubmitError(getErrorMessage(err, "Failed to save attempt. Please try again."));
     }
   };
 
@@ -178,24 +223,42 @@ export default function PracticeSessionPage() {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => router.push("/practice")}
+          onClick={() => router.push(isTimedExamSession ? "/exams" : "/practice")}
           className="text-xs gap-1.5"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Practice Setup
+          {isTimedExamSession ? "Back to Mock Exams" : "Back to Practice Setup"}
         </Button>
       </div>
     );
   }
 
   return (
-    <QuestionRunner
-      questions={questions}
-      feedbackMode={feedbackMode}
-      onComplete={handleComplete}
-      examTitle={exam?.name}
-      subjectTitle={subject?.name}
-      onExit={() => router.push("/practice")}
-    />
+    <div className="space-y-4">
+      {submitError && (
+        <div className="max-w-4xl mx-auto p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{submitError}</span>
+        </div>
+      )}
+
+      {syntheticMockTest ? (
+        <ExamRunner
+          test={syntheticMockTest}
+          questions={questions}
+          onComplete={handleComplete}
+          onExit={() => router.push("/exams")}
+        />
+      ) : (
+        <QuestionRunner
+          questions={questions}
+          feedbackMode={sessionConfig.feedbackMode}
+          onComplete={handleComplete}
+          examTitle={exam?.name}
+          subjectTitle={subject?.name}
+          onExit={() => router.push("/practice")}
+        />
+      )}
+    </div>
   );
 }

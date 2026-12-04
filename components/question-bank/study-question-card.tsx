@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { Question } from "@/types";
 import { MathText } from "@/components/ui/math-text";
 import { useLanguage } from "@/lib/context/language-context";
@@ -54,36 +55,44 @@ export function StudyQuestionCard({
   density = "detailed",
 }: StudyQuestionCardProps) {
   const { lang, t, n } = useLanguage();
-  const [selectedOptionId, setSelectedOptionId] = useState<string | null>(
-    initialSelectedOptionId
-  );
-  const [isRevealed, setIsRevealed] = useState(
-    defaultRevealed || Boolean(initialSelectedOptionId)
-  );
+  const [selectedOverride, setSelectedOverride] = useState<{
+    base: string | null;
+    value: string | null;
+  } | null>(null);
+  const [revealOverride, setRevealOverride] = useState<{
+    base: boolean;
+    value: boolean;
+  } | null>(null);
   const [bookmarkLoading, setBookmarkLoading] = useState(false);
   const [isCompactExpanded, setIsCompactExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // Sync when parent updates initialSelectedOptionId
-  useEffect(() => {
-    if (initialSelectedOptionId !== undefined && initialSelectedOptionId !== null) {
-      setSelectedOptionId(initialSelectedOptionId);
-      setIsRevealed(true);
-    }
-  }, [initialSelectedOptionId]);
+  const selectedOptionId =
+    selectedOverride && selectedOverride.base === initialSelectedOptionId
+      ? selectedOverride.value
+      : initialSelectedOptionId;
 
-  // Sync when parent changes the global reveal state
-  useEffect(() => {
-    setIsRevealed(defaultRevealed);
-  }, [defaultRevealed]);
+  const isRevealed =
+    revealOverride && revealOverride.base === defaultRevealed
+      ? revealOverride.value
+      : defaultRevealed || Boolean(selectedOptionId);
 
   const toggleReveal = () => {
-    setIsRevealed((prev) => !prev);
+    setRevealOverride({
+      base: defaultRevealed,
+      value: !isRevealed,
+    });
   };
 
   const handleOptionClick = (optionId: string) => {
-    setSelectedOptionId(optionId);
-    setIsRevealed(true);
+    setSelectedOverride({
+      base: initialSelectedOptionId,
+      value: optionId,
+    });
+    setRevealOverride({
+      base: defaultRevealed,
+      value: true,
+    });
     onAnswerSelect?.(optionId);
   };
 
@@ -97,20 +106,24 @@ export function StudyQuestionCard({
   };
 
   // Dynamic Option Labels: Bangla (ক, খ, গ, ঘ) vs English (A, B, C, D)
-  const optionLabels = lang === "bn" ? ["ক", "খ", "গ", "ঘ", "ঙ"] : ["A", "B", "C", "D", "E"];
+  const optionLabels =
+    lang === "bn" ? ["ক", "খ", "গ", "ঘ", "ঙ"] : ["A", "B", "C", "D", "E"];
 
   // Source / Batch label
   const sourceLabel =
-    question.source || (question.tags?.find((t) => t.includes("bcs"))?.toUpperCase() ?? "");
+    question.source ||
+    (question.tags?.find((tag) => tag.includes("bcs"))?.toUpperCase() ?? "");
 
-  // Compact Row View (Minimal UX)
+  // Compact Row View (Accessible button row + non-nested bookmark button)
   if (density === "compact" && !isCompactExpanded) {
     return (
-      <div
-        onClick={() => setIsCompactExpanded(true)}
-        className="group bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-3 sm:px-4 sm:py-3 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700/60 transition-all cursor-pointer flex items-center justify-between gap-3"
-      >
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <div className="group bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-3 sm:px-4 sm:py-3 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700/60 transition-all flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setIsCompactExpanded(true)}
+          aria-expanded={false}
+          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-lg"
+        >
           <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
             {t(`প্রশ্ন ${n(index + 1)}`, `Q. ${index + 1}`)}
           </span>
@@ -122,17 +135,19 @@ export function StudyQuestionCard({
           <div className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
             <MathText text={question.question} />
           </div>
-        </div>
+        </button>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 print:hidden">
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleBookmark();
-            }}
+            onClick={handleBookmark}
             disabled={bookmarkLoading}
-            className={`p-1.5 rounded-lg transition-colors ${
+            aria-label={
+              isBookmarked
+                ? t("সংরক্ষণ তালিকা থেকে সরান", "Remove bookmark")
+                : t("বুকমার্ক করুন", "Bookmark question")
+            }
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
               isBookmarked
                 ? "text-amber-500 bg-amber-50 dark:bg-amber-950/40"
                 : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -140,40 +155,40 @@ export function StudyQuestionCard({
           >
             <Bookmark className={`h-4 w-4 ${isBookmarked ? "fill-current" : ""}`} />
           </button>
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 group-hover:underline">
+          <button
+            type="button"
+            onClick={() => setIsCompactExpanded(true)}
+            className="flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+          >
             <span className="hidden sm:inline">{t("উত্তর দেখুন", "View")}</span>
             <ChevronDown className="h-4 w-4 transition-transform group-hover:translate-y-0.5" />
-          </div>
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="bg-white dark:bg-[#111827] rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700 transition-all">
+    <div className="bg-white dark:bg-[#111827] rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-2xs hover:border-slate-300 dark:hover:border-slate-700 transition-all break-inside-avoid">
       {/* 1. Quiet Header (Metadata + Actions) */}
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {/* Question Index Badge */}
           <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
             {t(`প্রশ্ন ${n(index + 1)}`, `Q. ${index + 1}`)}
           </span>
 
-          {/* Source / Batch */}
           {sourceLabel && (
             <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-indigo-50/80 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-[#818CF8] border border-indigo-100/80 dark:border-indigo-900/50">
               {sourceLabel}
             </span>
           )}
 
-          {/* Subject */}
           {subjectName && (
             <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-purple-50/80 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-100/80 dark:border-purple-900/50">
               {subjectName}
             </span>
           )}
 
-          {/* Difficulty */}
           {question.difficulty && (
             <span
               className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
@@ -192,7 +207,6 @@ export function StudyQuestionCard({
             </span>
           )}
 
-          {/* Admin Verified */}
           {question.adminVerified && (
             <span
               title={t("বিসিএস বিশেষজ্ঞ প্যানেল দ্বারা পরীক্ষিত ও নির্ভুল", "Verified by Admin Panel")}
@@ -205,8 +219,7 @@ export function StudyQuestionCard({
         </div>
 
         {/* Quiet Top-Right Actions */}
-        <div className="flex items-center gap-1 shrink-0">
-          {/* Collapse Back Button if opened from compact mode */}
+        <div className="flex items-center gap-1 shrink-0 print:hidden">
           {density === "compact" && (
             <button
               type="button"
@@ -218,24 +231,28 @@ export function StudyQuestionCard({
             </button>
           )}
 
-          {/* Optional Remove (Bookmarks / Mistakes) */}
           {onRemove && (
             <button
               type="button"
               onClick={onRemove}
               title={removeTooltip}
+              aria-label={removeTooltip}
               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
             >
               <Trash2 className="h-4 w-4" />
             </button>
           )}
 
-          {/* Bookmark Button */}
           <button
             type="button"
             onClick={handleBookmark}
             disabled={bookmarkLoading}
             title={
+              isBookmarked
+                ? t("সংরক্ষণ তালিকা থেকে সরান", "Remove bookmark")
+                : t("বুকমার্ক করুন", "Bookmark question")
+            }
+            aria-label={
               isBookmarked
                 ? t("সংরক্ষণ তালিকা থেকে সরান", "Remove bookmark")
                 : t("বুকমার্ক করুন", "Bookmark question")
@@ -249,11 +266,11 @@ export function StudyQuestionCard({
             <Bookmark className={`h-4 w-4 ${isBookmarked ? "fill-amber-500" : ""}`} />
           </button>
 
-          {/* Public Question Permalink for Crawlers & Sharing */}
           <Link
             href={`/questions/${question.id}`}
             target="_blank"
             title={t("প্রশ্নের একক পৃষ্ঠা দেখুন ও শেয়ার করুন", "View individual question page")}
+            aria-label={t("প্রশ্নের একক পৃষ্ঠা দেখুন", "Open standalone question page")}
             className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <ExternalLink className="h-4 w-4" />
@@ -269,10 +286,13 @@ export function StudyQuestionCard({
       {/* Optional Question Image */}
       {question.imageUrl && (
         <div className="mb-3 relative max-w-sm rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
-          <img
+          <Image
             src={question.imageUrl}
-            alt="Question illustration"
-            className="max-h-56 object-contain"
+            alt={t("প্রশ্নের চিত্র", "Question illustration")}
+            width={640}
+            height={360}
+            unoptimized
+            className="w-auto h-auto max-h-56 object-contain"
           />
         </div>
       )}
@@ -301,7 +321,8 @@ export function StudyQuestionCard({
             } else {
               optionStyle =
                 "opacity-60 border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-900/20 text-slate-600 dark:text-slate-400";
-              badgeStyle = "bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800";
+              badgeStyle =
+                "bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800";
             }
           }
 
@@ -328,7 +349,6 @@ export function StudyQuestionCard({
                 <MathText text={option.text} />
               </div>
 
-              {/* Trailing Minimal Indicator Icon */}
               {isRevealed && isCorrect && (
                 <span className="text-emerald-600 dark:text-emerald-400 text-xs font-bold shrink-0 self-center">
                   ✓
@@ -347,7 +367,7 @@ export function StudyQuestionCard({
       {/* 4. Seamless Inline Reveal & Explanation */}
       <div className="pt-1">
         {!isRevealed ? (
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between print:hidden">
             <button
               type="button"
               onClick={toggleReveal}
@@ -370,7 +390,7 @@ export function StudyQuestionCard({
           </div>
         ) : (
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between print:hidden">
               <button
                 type="button"
                 onClick={toggleReveal}
@@ -403,7 +423,6 @@ export function StudyQuestionCard({
               )}
             </div>
 
-            {/* Explanation Box (Left-Accent Notion Style) */}
             {question.explanation && (
               <div className="rounded-r-xl border-l-3 border-indigo-500 bg-slate-50/90 dark:bg-slate-900/40 border-y border-r border-slate-200/60 dark:border-slate-800/60 p-3.5 text-xs text-slate-800 dark:text-slate-200 leading-relaxed mt-3">
                 <div className="flex items-center justify-between gap-2 font-bold text-indigo-700 dark:text-indigo-400 mb-1.5">
@@ -418,13 +437,15 @@ export function StudyQuestionCard({
                       setCopied(true);
                       setTimeout(() => setCopied(false), 2000);
                     }}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white px-2 py-0.5 rounded hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="print:hidden inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white px-2 py-0.5 rounded hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                     title={t("সমাধান কপি করুন", "Copy Solution")}
                   >
                     {copied ? (
                       <>
                         <Check className="h-3 w-3 text-emerald-500" />
-                        <span className="text-emerald-600 dark:text-emerald-400">{t("কপি হয়েছে", "Copied")}</span>
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          {t("কপি হয়েছে", "Copied")}
+                        </span>
                       </>
                     ) : (
                       <>

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Subject, Exam } from "@/types";
+import { Subject, Exam, getErrorMessage } from "@/types";
+import { subjectSchema } from "@/lib/validations/catalogs";
 import {
   getSubjects,
   createSubject,
@@ -11,10 +12,8 @@ import { getExams } from "@/lib/services/exam-service";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  BookOpen,
   PlusCircle,
   AlertCircle,
-  CheckCircle2,
 } from "lucide-react";
 
 export default function AdminSubjectsPage() {
@@ -33,6 +32,7 @@ export default function AdminSubjectsPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchData = async () => {
+    await Promise.resolve();
     setLoading(true);
     const [subList, examList] = await Promise.all([
       getSubjects(true),
@@ -44,7 +44,10 @@ export default function AdminSubjectsPage() {
   };
 
   useEffect(() => {
-    fetchData();
+    const timer = window.setTimeout(() => {
+      void fetchData();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const examMap = new Map(exams.map((e) => [e.id, e.name]));
@@ -62,28 +65,30 @@ export default function AdminSubjectsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !examId) {
-      setErrorMsg("Subject Name and Exam Track are required.");
+    const parsed = subjectSchema.safeParse({
+      examId,
+      name: name.trim(),
+      description: description.trim() || undefined,
+      order: Number(order) || 0,
+      isActive: true,
+    });
+
+    if (!parsed.success) {
+      setErrorMsg(parsed.error.issues[0]?.message || "Invalid subject fields.");
       return;
     }
 
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      await createSubject({
-        examId,
-        name: name.trim(),
-        description: description.trim(),
-        order: Number(order) || 1,
-        isActive: true,
-      });
+      await createSubject(parsed.data);
 
       setShowAddModal(false);
       setName("");
       setDescription("");
       await fetchData();
-    } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to create subject.");
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, "Failed to create subject."));
     } finally {
       setIsSubmitting(false);
     }

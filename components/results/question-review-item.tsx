@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import { Question, AttemptAnswer } from "@/types";
 import { MathText } from "@/components/ui/math-text";
 import {
@@ -139,10 +140,13 @@ export function QuestionReviewItem({
         {/* Optional Question Image */}
         {question.imageUrl && (
           <div className="relative max-w-md rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-            <img
+            <Image
               src={question.imageUrl}
               alt="Question illustration"
-              className="max-h-64 object-contain mx-auto"
+              width={640}
+              height={360}
+              unoptimized
+              className="w-auto h-auto max-h-64 object-contain mx-auto"
             />
           </div>
         )}

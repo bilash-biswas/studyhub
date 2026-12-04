@@ -1,3 +1,5 @@
+import { FirestoreTimestamp } from "./common";
+
 export interface MockTest {
   id: string;
   examId: string;
@@ -10,6 +12,6 @@ export interface MockTest {
   wrongMark: number; // e.g. 0.5 for BCS, 0.25 for Bank
   passPercentage: number; // e.g. 50
   isPublished: boolean;
-  createdAt: any;
-  updatedAt: any;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
 }

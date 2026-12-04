@@ -4,10 +4,10 @@ import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { useLanguage } from "@/lib/context/language-context";
-import { Exam, Subject } from "@/types";
+import { Exam, Subject, getErrorMessage } from "@/types";
 import { getExams } from "@/lib/services/exam-service";
 import { getSubjects } from "@/lib/services/subject-service";
-import { getQuestions, seedSampleQuestions } from "@/lib/services/question-service";
+import { getQuestions, QuestionFilters } from "@/lib/services/question-service";
 import {
   createLiveRoom,
   findRoomByCode,
@@ -21,9 +21,7 @@ import {
   Zap,
   Play,
   KeyRound,
-  Timer,
   AlertCircle,
-  HelpCircle,
 } from "lucide-react";
 
 export default function LiveQuizLobbyPage() {
@@ -92,8 +90,8 @@ export default function LiveQuizLobbyPage() {
       });
 
       router.push(`/live/${room.id}`);
-    } catch (err: any) {
-      setJoinError(err?.message || "Failed to join room.");
+    } catch (err: unknown) {
+      setJoinError(getErrorMessage(err, "Failed to join room."));
     } finally {
       setIsJoining(false);
     }
@@ -108,19 +106,14 @@ export default function LiveQuizLobbyPage() {
     setIsCreating(true);
     setHostError(null);
     try {
-      const filter: any = { status: "published", adminVerified: true };
+      const filter: QuestionFilters = { status: "published", adminVerified: true };
       if (hostExamId) filter.examId = hostExamId;
       if (hostSubjectId !== "all") filter.subjectId = hostSubjectId;
 
-      let res = await getQuestions(filter, 30);
-      if (res.questions.length === 0) {
-        await seedSampleQuestions(user.uid);
-        res = await getQuestions({ status: "published", adminVerified: true }, 30);
-      }
-
+      const res = await getQuestions(filter, 30);
       const selected = res.questions.slice(0, hostQuestionCount);
       if (selected.length === 0) {
-        setHostError("No questions found for this exam/subject.");
+        setHostError("No verified questions found for this exam/subject.");
         return;
       }
 
@@ -134,8 +127,8 @@ export default function LiveQuizLobbyPage() {
       });
 
       router.push(`/live/${roomId}`);
-    } catch (err: any) {
-      setHostError(err?.message || "Failed to create live room.");
+    } catch (err: unknown) {
+      setHostError(getErrorMessage(err, "Failed to create live room."));
     } finally {
       setIsCreating(false);
     }

@@ -1,6 +1,12 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useCallback,
+  useSyncExternalStore,
+} from "react";
 import { formatNumberByLang } from "@/lib/constants/bcs-batches";
 
 export type Language = "bn" | "en";
@@ -15,15 +21,45 @@ interface LanguageContextType {
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
-export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Language>("bn");
+const langListeners = new Set<() => void>();
 
-  useEffect(() => {
-    const saved = localStorage.getItem("medhavi_lang") as Language | null;
-    if (saved === "bn" || saved === "en") {
-      setLangState(saved);
-    }
-  }, []);
+function notifyLangListeners() {
+  langListeners.forEach((listener) => listener());
+}
+
+function subscribeLang(listener: () => void): () => void {
+  langListeners.add(listener);
+  if (typeof window !== "undefined") {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "medhavi_lang") listener();
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      langListeners.delete(listener);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }
+  return () => {
+    langListeners.delete(listener);
+  };
+}
+
+function getLangSnapshot(): Language {
+  if (typeof window === "undefined") return "bn";
+  const saved = window.localStorage.getItem("medhavi_lang");
+  return saved === "en" ? "en" : "bn";
+}
+
+function getServerLangSnapshot(): Language {
+  return "bn";
+}
+
+export function LanguageProvider({ children }: { children: React.ReactNode }) {
+  const lang = useSyncExternalStore(
+    subscribeLang,
+    getLangSnapshot,
+    getServerLangSnapshot
+  );
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -32,16 +68,18 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   }, [lang]);
 
   const setLang = useCallback((newLang: Language) => {
-    setLangState(newLang);
-    localStorage.setItem("medhavi_lang", newLang);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("medhavi_lang", newLang);
+      notifyLangListeners();
+    }
   }, []);
 
   const toggleLang = useCallback(() => {
-    setLangState((prev) => {
-      const next = prev === "bn" ? "en" : "bn";
-      localStorage.setItem("medhavi_lang", next);
-      return next;
-    });
+    const next: Language = getLangSnapshot() === "bn" ? "en" : "bn";
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("medhavi_lang", next);
+      notifyLangListeners();
+    }
   }, []);
 
   const t = useCallback(

@@ -5,6 +5,7 @@ import {
   getDocs,
   query,
   where,
+  orderBy,
   limit,
 } from "firebase/firestore";
 import {
@@ -16,8 +17,15 @@ import { DailyChallenge, Question, Attempt } from "@/types";
 import { getFormattedDate } from "@/lib/calculations/streak";
 import { getQuestionsByIds } from "@/lib/services/question-service";
 
+export interface DailyCompletionSummary {
+  completed: boolean;
+  score: number;
+  totalQuestions: number;
+  durationSeconds?: number;
+}
+
 /**
- * Deterministic hash from date string (e.g. "2026-11-05")
+ * Deterministic hash from date string (e.g. "2026-11-05") matching Mobile.
  */
 function getDateSeed(dateStr: string): number {
   let hash = 0;
@@ -29,12 +37,7 @@ function getDateSeed(dateStr: string): number {
 }
 
 /**
- * 5 Core BPSC Subject Pillars for daily balanced examination:
- * 1. Language: Bangla or English
- * 2. National: Bangladesh Affairs
- * 3. Global & Geo: International Affairs or Geography
- * 4. STEM: Mathematics or General Science
- * 5. Applied: ICT, Mental Ability, or Ethics
+ * 5 Core BPSC Subject Pillars for daily balanced examination.
  */
 export function getDailySubjectPillars(dateStr: string = getFormattedDate()): string[] {
   const seed = getDateSeed(dateStr);
@@ -48,78 +51,6 @@ export function getDailySubjectPillars(dateStr: string = getFormattedDate()): st
   const p5 = appliedPool[(seed >> 6) % appliedPool.length];
 
   return [p1, p2, p3, p4, p5];
-}
-
-/**
- * Generates 5 diverse questions for the given date across the 5 pillars.
- */
-export async function generateDiverseDailyQuestions(dateStr: string = getFormattedDate()): Promise<Question[]> {
-  const pillars = getDailySubjectPillars(dateStr);
-  const seed = getDateSeed(dateStr);
-  const selectedQuestions: Question[] = [];
-
-  const promises = pillars.map(async (subjectId, pillarIndex) => {
-    try {
-      const q = query(
-        questionsCol(),
-        where("status", "==", "published"),
-        where("subjectId", "==", subjectId),
-        limit(25)
-      );
-      const snap = await getDocs(q);
-      const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Question));
-      if (docs.length === 0) return null;
-
-      // Prefer adminVerified if available
-      const verified = docs.filter((item) => item.adminVerified === true);
-      const pool = verified.length > 0 ? verified : docs;
-
-      // Deterministic pick based on seed and pillar index
-      const pickIndex = (seed + pillarIndex * 13) % pool.length;
-      return pool[pickIndex];
-    } catch (err) {
-      console.error(`Error querying daily question for subject ${subjectId}:`, err);
-      return null;
-    }
-  });
-
-  const results = await Promise.all(promises);
-  for (const item of results) {
-    if (item) selectedQuestions.push(item);
-  }
-
-  // Fallback: If any pillar returned empty, fill up to 5 with general published questions
-  if (selectedQuestions.length < 5) {
-    try {
-      const fallbackQ = query(
-        questionsCol(),
-        where("status", "==", "published"),
-        limit(15)
-      );
-      const fallbackSnap = await getDocs(fallbackQ);
-      const existingIds = new Set(selectedQuestions.map((q) => q.id));
-      for (const d of fallbackSnap.docs) {
-        if (selectedQuestions.length >= 5) break;
-        if (!existingIds.has(d.id)) {
-          selectedQuestions.push({ id: d.id, ...d.data() } as Question);
-        }
-      }
-    } catch (err) {
-      console.error("Fallback query failed:", err);
-    }
-  }
-
-  // Final Guarantee: If Firestore quota is exceeded or network is offline, ensure 5 verified questions
-  if (selectedQuestions.length < 5) {
-    for (const fb of FALLBACK_DAILY_QUESTIONS) {
-      if (selectedQuestions.length >= 5) break;
-      if (!selectedQuestions.some((q) => q.id === fb.id)) {
-        selectedQuestions.push(fb);
-      }
-    }
-  }
-
-  return selectedQuestions;
 }
 
 const FALLBACK_DAILY_QUESTIONS: Question[] = [
@@ -142,8 +73,8 @@ const FALLBACK_DAILY_QUESTIONS: Question[] = [
     tags: ["46th-bcs", "bangla"],
     createdBy: "system",
     updatedBy: "system",
-    createdAt: null as any,
-    updatedAt: null as any,
+    createdAt: null,
+    updatedAt: null,
   },
   {
     id: "dc_fb_en_1",
@@ -164,8 +95,8 @@ const FALLBACK_DAILY_QUESTIONS: Question[] = [
     tags: ["45th-bcs", "english"],
     createdBy: "system",
     updatedBy: "system",
-    createdAt: null as any,
-    updatedAt: null as any,
+    createdAt: null,
+    updatedAt: null,
   },
   {
     id: "dc_fb_math_1",
@@ -186,8 +117,8 @@ const FALLBACK_DAILY_QUESTIONS: Question[] = [
     tags: ["45th-bcs", "math"],
     createdBy: "system",
     updatedBy: "system",
-    createdAt: null as any,
-    updatedAt: null as any,
+    createdAt: null,
+    updatedAt: null,
   },
   {
     id: "dc_fb_bd_1",
@@ -208,8 +139,8 @@ const FALLBACK_DAILY_QUESTIONS: Question[] = [
     tags: ["46th-bcs", "bangladesh"],
     createdBy: "system",
     updatedBy: "system",
-    createdAt: null as any,
-    updatedAt: null as any,
+    createdAt: null,
+    updatedAt: null,
   },
   {
     id: "dc_fb_gn_1",
@@ -230,15 +161,86 @@ const FALLBACK_DAILY_QUESTIONS: Question[] = [
     tags: ["46th-bcs", "international"],
     createdBy: "system",
     updatedBy: "system",
-    createdAt: null as any,
-    updatedAt: null as any,
+    createdAt: null,
+    updatedAt: null,
   },
 ];
 
 /**
- * Fetches or automatically generates today's 5-question Daily Challenge.
+ * Deterministically selects 5 verified questions for a date across the 5 core pillars.
  */
-export async function getTodayDailyChallenge(dateStr: string = getFormattedDate()): Promise<{
+export async function generateDiverseDailyQuestions(dateStr: string = getFormattedDate()): Promise<Question[]> {
+  const pillars = getDailySubjectPillars(dateStr);
+  const seed = getDateSeed(dateStr);
+  const selectedQuestions: Question[] = [];
+
+  const promises = pillars.map(async (subjectId, pillarIndex) => {
+    try {
+      const q = query(
+        questionsCol(),
+        where("status", "==", "published"),
+        where("adminVerified", "==", true),
+        where("subjectId", "==", subjectId),
+        limit(25)
+      );
+      const snap = await getDocs(q);
+      const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Question));
+      if (docs.length === 0) return null;
+
+      const pickIndex = (seed + pillarIndex * 13) % docs.length;
+      return docs[pickIndex];
+    } catch (err) {
+      console.error(`Error querying daily question for subject ${subjectId}:`, err);
+      return null;
+    }
+  });
+
+  const results = await Promise.all(promises);
+  for (const item of results) {
+    if (item) selectedQuestions.push(item);
+  }
+
+  if (selectedQuestions.length < 5) {
+    try {
+      const fallbackQ = query(
+        questionsCol(),
+        where("status", "==", "published"),
+        where("adminVerified", "==", true),
+        limit(15)
+      );
+      const fallbackSnap = await getDocs(fallbackQ);
+      const existingIds = new Set(selectedQuestions.map((q) => q.id));
+      for (const d of fallbackSnap.docs) {
+        if (selectedQuestions.length >= 5) break;
+        if (!existingIds.has(d.id)) {
+          selectedQuestions.push({ id: d.id, ...d.data() } as Question);
+        }
+      }
+    } catch (err) {
+      console.error("Fallback query failed:", err);
+    }
+  }
+
+  if (selectedQuestions.length < 5) {
+    for (const fb of FALLBACK_DAILY_QUESTIONS) {
+      if (selectedQuestions.length >= 5) break;
+      if (!selectedQuestions.some((q) => q.id === fb.id)) {
+        selectedQuestions.push(fb);
+      }
+    }
+  }
+
+  return selectedQuestions;
+}
+
+/**
+ * Fetches today's curated 5-question Daily Challenge from Firestore if published by an admin,
+ * otherwise computes the deterministic 5-pillar challenge read-only (no public write attempt).
+ */
+export async function getTodayDailyChallenge(
+  dateStr: string = getFormattedDate(),
+  allowAdminPersist: boolean = false
+): Promise<{
   challenge: DailyChallenge;
   questions: Question[];
 }> {
@@ -249,16 +251,17 @@ export async function getTodayDailyChallenge(dateStr: string = getFormattedDate(
 
     if (snap.exists()) {
       const challenge = snap.data() as DailyChallenge;
-      const questions = await getQuestionsByIds(challenge.questionIds);
-      // Check subject diversity: must have at least 4 unique subjects
+      const questions = (await getQuestionsByIds(challenge.questionIds)).filter(
+        (q) => q.adminVerified === true
+      );
       const uniqueSubjects = new Set(questions.map((q) => q.subjectId));
       if (uniqueSubjects.size >= 4 && questions.length === 5) {
         return { challenge, questions };
       }
     }
 
-    // Generate balanced, diverse 5-subject question set
     const selectedQuestions = await generateDiverseDailyQuestions(dateStr);
+    const hasOnlyRealIds = selectedQuestions.every((q) => !q.id.startsWith("dc_fb_"));
     const questionIds = selectedQuestions.map((q) => q.id);
 
     const newChallenge: DailyChallenge = {
@@ -269,17 +272,13 @@ export async function getTodayDailyChallenge(dateStr: string = getFormattedDate(
       createdAt: serverTimestamp(),
     };
 
-    // Attempt to persist to Firestore. In guest mode or if permissions fail, return the challenge anyway
-    try {
-      await setDoc(challengeRef, newChallenge);
-    } catch (writeErr) {
-      console.warn("Could not save dailyChallenge to Firestore (e.g. guest or offline):", writeErr);
+    if (allowAdminPersist && hasOnlyRealIds && selectedQuestions.length === 5) {
+      await setDoc(challengeRef, newChallenge).catch(() => {});
     }
 
     return { challenge: newChallenge, questions: selectedQuestions };
   } catch (error) {
-    console.error("Error fetching/creating today's daily challenge:", error);
-    // If reading failed, generate in-memory fallback so user or guest is NEVER blocked!
+    console.error("Error loading daily challenge:", error);
     const questions = await generateDiverseDailyQuestions(dateStr);
     return {
       challenge: {
@@ -295,27 +294,44 @@ export async function getTodayDailyChallenge(dateStr: string = getFormattedDate(
 }
 
 /**
- * Checks if the user has already completed today's daily challenge.
+ * Checks if the user has already completed today's daily challenge and returns their score summary.
  */
-export async function hasUserCompletedDailyToday(
+export async function getUserTodayDailyCompletion(
   userId: string,
   date: string = getFormattedDate()
-): Promise<boolean> {
-  if (!userId) return false;
+): Promise<DailyCompletionSummary> {
+  if (!userId) return { completed: false, score: 0, totalQuestions: 5 };
   try {
     const q = query(
       attemptsCol(),
       where("userId", "==", userId),
       where("mode", "==", "daily"),
+      orderBy("createdAt", "desc"),
       limit(5)
     );
     const snap = await getDocs(q);
-    return snap.docs.some((d) => {
+    for (const d of snap.docs) {
       const att = d.data() as Attempt;
-      return att.mockTestId === `daily_${date}` || (att as any).dailyDate === date;
-    });
+      if (att.mockTestId === `daily_${date}` || att.dailyDate === date) {
+        return {
+          completed: true,
+          score: typeof att.score === "number" ? att.score : att.correctAnswers || 0,
+          totalQuestions: att.totalQuestions || 5,
+          durationSeconds: att.durationSeconds,
+        };
+      }
+    }
+    return { completed: false, score: 0, totalQuestions: 5 };
   } catch (error) {
     console.error("Error checking user daily attempt:", error);
-    return false;
+    return { completed: false, score: 0, totalQuestions: 5 };
   }
+}
+
+export async function hasUserCompletedDailyToday(
+  userId: string,
+  date: string = getFormattedDate()
+): Promise<boolean> {
+  const res = await getUserTodayDailyCompletion(userId, date);
+  return res.completed;
 }

@@ -17,6 +17,7 @@ import { BCS_BATCHES } from "@/lib/constants/bcs-batches";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function PracticeSetupPage() {
   const router = useRouter();
@@ -111,6 +112,26 @@ export default function PracticeSetupPage() {
 
     router.push(`/practice/${sessionId}`);
   };
+
+  if (loading) {
+    return (
+      <div className="w-full space-y-6 pb-20" role="status" aria-label={t("লোড হচ্ছে...", "Loading practice setup...")}>
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-64 rounded-lg" />
+          <Skeleton className="h-4 w-96 max-w-full rounded-md" />
+        </div>
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Skeleton className="h-10 rounded-lg" />
+            <Skeleton className="h-10 rounded-lg" />
+            <Skeleton className="h-10 rounded-lg" />
+          </div>
+          <Skeleton className="h-24 w-full rounded-xl" />
+          <Skeleton className="h-11 w-48 rounded-xl" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full space-y-6 pb-20">

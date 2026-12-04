@@ -5,16 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { useLanguage } from "@/lib/context/language-context";
+import { useNotifications } from "@/lib/context/notification-context";
 import { getUserRecentAttempts } from "@/lib/services/attempt-service";
-import { getUserBookmarkIds } from "@/lib/services/bookmark-service";
-import { getUserMistakeQuestionIds } from "@/lib/services/analytics-service";
+import { getUserBookmarkCount } from "@/lib/services/bookmark-service";
+import { getUserMistakeCount } from "@/lib/services/analytics-service";
 import { getExams } from "@/lib/services/exam-service";
 import { getSubjects } from "@/lib/services/subject-service";
-import {
-  getNotifications,
-  matchesStreakTarget,
-} from "@/lib/services/notification-service";
-import { Attempt, Exam, Subject, AppNotification } from "@/types";
+import { Attempt, Exam, Subject } from "@/types";
 import { calculateAccuracy } from "@/lib/calculations/accuracy";
 import { evaluateActiveStreak } from "@/lib/calculations/streak";
 import { DashboardSkeleton } from "@/components/ui/skeletons";
@@ -38,11 +35,11 @@ export default function DashboardPage() {
   const router = useRouter();
   const { user, profile } = useAuth();
   const { t, n } = useLanguage();
+  const { notifications } = useNotifications();
 
   const [recentAttempts, setRecentAttempts] = useState<Attempt[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [bookmarkCount, setBookmarkCount] = useState(0);
   const [mistakeCount, setMistakeCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -52,22 +49,20 @@ export default function DashboardPage() {
       if (!user) return;
       setLoading(true);
       try {
-        const [attList, exList, subList, bms, mistakes, notifList] =
+        const [attList, exList, subList, bmCount, mCount] =
           await Promise.all([
             getUserRecentAttempts(user.uid, 5),
             getExams(),
             getSubjects(),
-            getUserBookmarkIds(user.uid),
-            getUserMistakeQuestionIds(user.uid),
-            getNotifications(15),
+            getUserBookmarkCount(user.uid),
+            getUserMistakeCount(user.uid),
           ]);
 
         setRecentAttempts(attList);
         setExams(exList);
         setSubjects(subList);
-        setBookmarkCount(bms.length);
-        setMistakeCount(mistakes.length);
-        setNotifications(notifList);
+        setBookmarkCount(bmCount);
+        setMistakeCount(mCount);
       } catch (err) {
         console.error("Failed to load dashboard data:", err);
       } finally {
@@ -90,9 +85,7 @@ export default function DashboardPage() {
   const totalCorrect = profile?.totalCorrect || 0;
   const accuracy = calculateAccuracy(totalCorrect, totalQuestions);
 
-  const pinnedNotifications = notifications.filter(
-    (item) => item.isPinned && matchesStreakTarget(item, currentStreak)
-  );
+  const pinnedNotifications = notifications.filter((item) => item.isPinned);
 
   if (loading) {
     return <DashboardSkeleton />;
@@ -104,10 +97,11 @@ export default function DashboardPage() {
       {pinnedNotifications.length > 0 && (
         <div className="space-y-2.5">
           {pinnedNotifications.slice(0, 2).map((pin) => (
-            <div
+            <button
               key={pin.id}
+              type="button"
               onClick={() => pin.actionUrl && router.push(pin.actionUrl)}
-              className="p-4 rounded-xl border border-indigo-300 dark:border-indigo-800 bg-linear-to-r from-indigo-600/10 via-indigo-50/80 to-white dark:from-indigo-950/60 dark:via-indigo-900/20 dark:to-[#111827] flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:border-indigo-500 transition-all shadow-xs"
+              className="w-full text-left p-4 rounded-xl border border-indigo-300 dark:border-indigo-800 bg-linear-to-r from-indigo-600/10 via-indigo-50/80 to-white dark:from-indigo-950/60 dark:via-indigo-900/20 dark:to-[#111827] flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:border-indigo-500 transition-all shadow-xs"
             >
               <div className="flex items-start gap-3">
                 <div className="h-9 w-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
@@ -128,7 +122,7 @@ export default function DashboardPage() {
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               )}
-            </div>
+            </button>
           ))}
         </div>
       )}

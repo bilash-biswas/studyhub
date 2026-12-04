@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Flame, Check, Sparkles } from "lucide-react";
+import { Flame, Check, Clock } from "lucide-react";
 
 interface StreakWeekTrackerProps {
   effectiveStreak: number;
@@ -30,34 +30,28 @@ export function StreakWeekTracker({
   todayDate,
 }: StreakWeekTrackerProps) {
   const weekDaysStatus = useMemo(() => {
-    // Current date in local time
     const [year, month, day] = todayDate.split("-").map(Number);
-    const currDate = new Date(year, month - 1, day);
-
-    // Get current day of week (0 is Sunday, 1 is Monday ... 6 is Saturday)
-    const currentDayOfWeek = currDate.getDay();
-    // Adjust to Monday-indexed (0 = Monday, ..., 6 = Sunday)
+    const currDate = new Date(Date.UTC(year, month - 1, day));
+    const currentDayOfWeek = currDate.getUTCDay();
     const mondayIndex = currentDayOfWeek === 0 ? 6 : currentDayOfWeek - 1;
 
     return WEEK_DAYS.map((w, idx) => {
       const isPast = idx < mondayIndex;
       const isToday = idx === mondayIndex;
-      const isFuture = idx > mondayIndex;
 
-      let status: "active_today" | "streak_past" | "missed_past" | "future" = "future";
+      let status:
+        | "completed_today"
+        | "pending_today"
+        | "streak_past"
+        | "missed_past"
+        | "future" = "future";
 
       if (isToday) {
-        status = "active_today";
+        status = hasCompletedToday ? "completed_today" : "pending_today";
       } else if (isPast) {
-        // If streak covers this day
         const daysAgo = mondayIndex - idx;
-        if (effectiveStreak > daysAgo) {
-          status = "streak_past";
-        } else {
-          status = "missed_past";
-        }
-      } else {
-        status = "future";
+        const streakCover = hasCompletedToday ? effectiveStreak - 1 : effectiveStreak;
+        status = streakCover >= daysAgo ? "streak_past" : "missed_past";
       }
 
       return {
@@ -66,7 +60,7 @@ export function StreakWeekTracker({
         isToday,
       };
     });
-  }, [todayDate, effectiveStreak]);
+  }, [todayDate, effectiveStreak, hasCompletedToday]);
 
   return (
     <div className="bg-linear-to-r from-amber-500/10 via-amber-500/5 to-amber-500/10 rounded-2xl border border-amber-200/80 dark:border-amber-900/60 p-4 sm:p-5 shadow-xs space-y-3">
@@ -84,7 +78,6 @@ export function StreakWeekTracker({
         </span>
       </div>
 
-      {/* 7 Days Chain */}
       <div className="grid grid-cols-7 gap-1.5 sm:gap-2 pt-1 text-center">
         {weekDaysStatus.map((day) => {
           return (
@@ -101,8 +94,10 @@ export function StreakWeekTracker({
 
               <div
                 className={`h-8 w-8 sm:h-9 sm:w-9 rounded-full flex items-center justify-center text-xs transition-all ${
-                  day.status === "active_today"
-                    ? "bg-amber-500 text-white shadow-xs ring-4 ring-amber-500/20 scale-105"
+                  day.status === "completed_today"
+                    ? "bg-emerald-500 text-white shadow-xs ring-4 ring-emerald-500/20 scale-105"
+                    : day.status === "pending_today"
+                    ? "bg-amber-500 text-white shadow-xs ring-4 ring-amber-500/25 animate-pulse scale-105"
                     : day.status === "streak_past"
                     ? "bg-emerald-500 text-white shadow-2xs"
                     : day.status === "missed_past"
@@ -110,10 +105,10 @@ export function StreakWeekTracker({
                     : "border-2 border-dashed border-slate-200 dark:border-slate-800 text-slate-300 dark:text-slate-700"
                 }`}
               >
-                {day.status === "active_today" ? (
-                  <Flame className="h-4 w-4 fill-current" />
-                ) : day.status === "streak_past" ? (
+                {day.status === "completed_today" || day.status === "streak_past" ? (
                   <Check className="h-4 w-4 stroke-[3]" />
+                ) : day.status === "pending_today" ? (
+                  <Clock className="h-4 w-4" />
                 ) : day.status === "missed_past" ? (
                   <span className="text-[10px]">•</span>
                 ) : (
@@ -125,9 +120,10 @@ export function StreakWeekTracker({
         })}
       </div>
 
-      {/* Motivational message */}
       <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center pt-1">
-        {effectiveStreak >= 7
+        {!hasCompletedToday
+          ? "⏳ আজকের স্ট্রিক সুরক্ষিত করতে আজকের ৫টি প্রশ্ন সমাধান করুন।"
+          : effectiveStreak >= 7
           ? "🎉 চমৎকার ধারাবাহিকতা! আপনি পুরো সপ্তাহ জুড়ে স্ট্রিক বজায় রেখেছেন।"
           : effectiveStreak >= 3
           ? "🔥 দারুণ অগ্রগতি! প্রতিদিন এভাবে অংশ নিয়ে স্ট্রিক অক্ষুণ্ণ রাখুন।"

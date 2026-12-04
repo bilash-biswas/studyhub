@@ -1,3 +1,5 @@
+import { FirestoreTimestamp } from "./common";
+
 export type NotificationCategory =
   | "exam_alert"
   | "daily_challenge"
@@ -20,7 +22,7 @@ export interface AppNotification {
   title: string;
   body: string;
   category: NotificationCategory;
-  targetExamId?: string; // "all" | "exam_bcs" | "exam_bank" | "exam_primary"
+  targetExamId?: string; // "all" | "exam_bcs" | "exam_bank_job" | "exam_govt_jobs"
   targetStreakSegment?: StreakTargetSegment;
   minStreak?: number | null;
   maxStreak?: number | null;
@@ -28,6 +30,6 @@ export interface AppNotification {
   isPinned?: boolean;
   priority?: "normal" | "high";
   createdBy: string;
-  createdAt: any;
-  sentAt?: any;
+  createdAt: FirestoreTimestamp;
+  sentAt?: FirestoreTimestamp;
 }

@@ -15,15 +15,19 @@ interface CacheRecord<T> {
   ttlMs: number;
 }
 
-// In-memory fallback for environments without IndexedDB (SSR, private browsing restrictions)
-const memoryStore = new Map<string, CacheRecord<any>>();
+const memoryStore = new Map<string, CacheRecord<unknown>>();
+let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof window === "undefined" || !("indexedDB" in window)) {
     return Promise.resolve(null);
   }
 
-  return new Promise((resolve) => {
+  if (dbPromise) {
+    return dbPromise;
+  }
+
+  dbPromise = new Promise((resolve) => {
     try {
       const request = window.indexedDB.open(DB_NAME, DB_VERSION);
 
@@ -37,12 +41,16 @@ function openDb(): Promise<IDBDatabase | null> {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => {
         console.warn("IndexedDB open error, falling back to memory cache.");
+        dbPromise = null;
         resolve(null);
       };
     } catch {
+      dbPromise = null;
       resolve(null);
     }
   });
+
+  return dbPromise;
 }
 
 /**
@@ -51,32 +59,38 @@ function openDb(): Promise<IDBDatabase | null> {
 export async function getCacheItem<T>(key: string): Promise<T | null> {
   const now = Date.now();
 
-  // Try IndexedDB first
   try {
     const db = await openDb();
     if (db) {
-      return new Promise<T | null>((resolve) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.get(key);
+      const idbResult = await new Promise<T | null>((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, "readonly");
+          const store = tx.objectStore(STORE_NAME);
+          const req = store.get(key);
 
-        req.onsuccess = () => {
-          const rec: CacheRecord<T> | undefined = req.result;
-          if (rec && now - rec.timestamp < rec.ttlMs) {
-            resolve(rec.data);
-          } else {
-            resolve(null);
-          }
-        };
+          req.onsuccess = () => {
+            const rec: CacheRecord<T> | undefined = req.result;
+            if (rec && now - rec.timestamp < rec.ttlMs) {
+              resolve(rec.data);
+            } else {
+              resolve(null);
+            }
+          };
 
-        req.onerror = () => resolve(null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
       });
+
+      if (idbResult !== null) {
+        return idbResult;
+      }
     }
   } catch (err) {
     console.warn("Error reading from IndexedDB:", err);
   }
 
-  // Memory fallback
   const mem = memoryStore.get(key);
   if (mem && now - mem.timestamp < mem.ttlMs) {
     return mem.data as T;
@@ -90,7 +104,7 @@ export async function getCacheItem<T>(key: string): Promise<T | null> {
 export async function setCacheItem<T>(
   key: string,
   data: T,
-  ttlMs: number = 3 * 24 * 60 * 60 * 1000 // 3 days default
+  ttlMs: number = 3 * 24 * 60 * 60 * 1000
 ): Promise<void> {
   const record: CacheRecord<T> = {
     key,
@@ -99,10 +113,8 @@ export async function setCacheItem<T>(
     ttlMs,
   };
 
-  // Always write to memory cache
   memoryStore.set(key, record);
 
-  // Write to IndexedDB
   try {
     const db = await openDb();
     if (db) {
@@ -116,7 +128,60 @@ export async function setCacheItem<T>(
 }
 
 /**
- * Clears client cache
+ * Deletes a single key from both memory and IndexedDB caches.
+ */
+export async function deleteCacheItem(key: string): Promise<void> {
+  memoryStore.delete(key);
+  try {
+    const db = await openDb();
+    if (db) {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      store.delete(key);
+    }
+  } catch (err) {
+    console.warn("Error deleting item from IndexedDB:", err);
+  }
+}
+
+/**
+ * Deletes all cached keys starting with a given prefix (e.g. "sub_counts_").
+ */
+export async function invalidateCachePrefix(prefix: string): Promise<void> {
+  for (const key of Array.from(memoryStore.keys())) {
+    if (key.startsWith(prefix)) {
+      memoryStore.delete(key);
+    }
+  }
+
+  try {
+    const db = await openDb();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (cursor) {
+            if (typeof cursor.key === "string" && cursor.key.startsWith(prefix)) {
+              cursor.delete();
+            }
+            cursor.continue();
+          } else {
+            resolve();
+          }
+        };
+        req.onerror = () => resolve();
+      });
+    }
+  } catch (err) {
+    console.warn("Error invalidating prefix in IndexedDB:", err);
+  }
+}
+
+/**
+ * Clears all client caches.
  */
 export async function clearClientCache(): Promise<void> {
   memoryStore.clear();

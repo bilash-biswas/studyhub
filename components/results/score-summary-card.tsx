@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   XCircle,
   HelpCircle,
-  Percent,
   Clock,
   Zap,
   Target,

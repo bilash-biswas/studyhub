@@ -1,3 +1,5 @@
+import { FirestoreTimestamp } from "./common";
+
 export interface Exam {
   id: string;
   name: string; // e.g. "BCS (Civil Service)", "Bank Job Recruitment", "Primary & Govt Jobs"
@@ -6,8 +8,8 @@ export interface Exam {
   icon?: string;
   order: number;
   isActive: boolean;
-  createdAt: any;
-  updatedAt: any;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
 }
 
 export interface Subject {
@@ -17,6 +19,6 @@ export interface Subject {
   description?: string;
   order: number;
   isActive: boolean;
-  createdAt: any;
-  updatedAt: any;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
 }

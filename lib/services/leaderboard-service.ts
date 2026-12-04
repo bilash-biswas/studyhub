@@ -1,7 +1,6 @@
 import {
   getDocs,
   getDoc,
-  setDoc,
   query,
   where,
   orderBy,
@@ -20,10 +19,11 @@ import { getFormattedDate } from "@/lib/calculations/streak";
 import { calculateAccuracy } from "@/lib/calculations/accuracy";
 
 /**
- * Returns ISO week key string (e.g. "2026-W40")
+ * Returns ISO week key string (e.g. "2026-W40") based on UTC date.
  */
 export function getWeeklyPeriodKey(d: Date = new Date()): string {
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const bstDate = new Date(d.getTime() + 6 * 60 * 60 * 1000);
+  const date = new Date(Date.UTC(bstDate.getUTCFullYear(), bstDate.getUTCMonth(), bstDate.getUTCDate()));
   const dayNum = date.getUTCDay() || 7;
   date.setUTCDate(date.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
@@ -35,7 +35,6 @@ export function getWeeklyPeriodKey(d: Date = new Date()): string {
 
 /**
  * Fetches top leaderboard rankings for a period.
- * Strictly limited to top N (default 25) to protect Firestore read limits.
  */
 export async function getLeaderboard(
   period: LeaderboardPeriod,
@@ -80,12 +79,12 @@ export interface RecordScoreInput {
 
 /**
  * Atomically updates user scores across Daily, Weekly, and All-Time leaderboards.
- * Uses atomic merge writes to strictly adhere to free-tier quotas.
  */
 export async function recordLeaderboardScore(input: RecordScoreInput): Promise<void> {
   const todayDate = getFormattedDate();
   const weekKey = getWeeklyPeriodKey();
   const timestamp = serverTimestamp();
+  const accuracy = calculateAccuracy(input.correctAnswers, input.questionsAttempted);
 
   const entries = [
     {
@@ -120,6 +119,7 @@ export async function recordLeaderboardScore(input: RecordScoreInput): Promise<v
           periodKey: e.periodKey,
           score: increment(input.scoreToAdd),
           questionsAttempted: increment(input.questionsAttempted),
+          accuracy,
           updatedAt: timestamp,
         },
         { merge: true }
@@ -133,7 +133,8 @@ export async function recordLeaderboardScore(input: RecordScoreInput): Promise<v
 }
 
 /**
- * Updates the user's display name across active leaderboard periods.
+ * Safely updates existing leaderboard entries' displayName after checking existence
+ * so security rules requiring valid `userId` on updates are respected.
  */
 export async function updateLeaderboardDisplayName(
   userId: string,
@@ -150,12 +151,26 @@ export async function updateLeaderboardDisplayName(
   ];
 
   try {
+    const snaps = await Promise.all(
+      docIds.map((docId) => getDoc(leaderboardScoreDoc(docId)).catch(() => null))
+    );
     const batch = writeBatch(db);
-    for (const docId of docIds) {
-      const docRef = leaderboardScoreDoc(docId);
-      batch.set(docRef, { displayName }, { merge: true });
+    let hasUpdates = false;
+
+    for (let i = 0; i < docIds.length; i++) {
+      const snap = snaps[i];
+      if (snap && snap.exists()) {
+        batch.update(leaderboardScoreDoc(docIds[i]), {
+          displayName,
+          updatedAt: serverTimestamp(),
+        });
+        hasUpdates = true;
+      }
     }
-    await batch.commit();
+
+    if (hasUpdates) {
+      await batch.commit();
+    }
   } catch (err) {
     console.warn("Could not update leaderboard displayName:", err);
   }

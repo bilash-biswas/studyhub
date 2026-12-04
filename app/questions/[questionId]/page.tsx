@@ -1,8 +1,17 @@
 import React from "react";
-import { Metadata } from "next";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getQuestionById, getRelatedQuestions } from "@/lib/services/question-service";
-import { getSubjects } from "@/lib/services/subject-service";
+import {
+  DEFAULT_OG_IMAGE,
+  SITE_NAME,
+  SITE_URL,
+  escapeJsonLd,
+} from "@/lib/constants/site";
+import {
+  getCachedQuestionById,
+  getCachedRelatedQuestions,
+  getCachedSubjects,
+} from "@/lib/server/public-data";
 import { PublicQuestionView } from "@/components/questions/public-question-view";
 
 export const revalidate = 86400; // ISR cache for 24 hours
@@ -11,13 +20,11 @@ interface PageProps {
   params: Promise<{ questionId: string }>;
 }
 
-const SITE_URL = "https://medhavi-nine.vercel.app";
-
 function cleanTextForMeta(raw: string): string {
   if (!raw) return "";
   return raw
     .replace(/\\n/g, " ")
-    .replace(/\$\$[\s\S]*?\$\$/g, "")
+    .replace(/\$\$([\s\S]*?)\$\$/g, "$1")
     .replace(/\$([^$]+)\$/g, "$1")
     .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, "$1/$2")
     .replace(/\\sqrt\{([^}]+)\}/g, "√$1")
@@ -29,24 +36,25 @@ function cleanTextForMeta(raw: string): string {
 
 export async function generateMetadata(props: PageProps): Promise<Metadata> {
   const { questionId } = await props.params;
-  const question = await getQuestionById(questionId);
+  const question = await getCachedQuestionById(questionId);
 
   if (!question || question.status !== "published") {
     return {
-      title: "প্রশ্ন পাওয়া যায়নি | মেধাবী",
+      title: "প্রশ্ন পাওয়া যায়নি",
       description: "অনুরোধকৃত বিসিএস প্রশ্নটি খুঁজে পাওয়া যায়নি।",
       robots: { index: false, follow: false },
     };
   }
 
   const cleanPrompt = cleanTextForMeta(question.question);
-  const promptSnippet = cleanPrompt.length > 55 ? `${cleanPrompt.slice(0, 55)}...` : cleanPrompt;
-  const title = `${promptSnippet} — বিসিএস প্রশ্ন ও সমাধান | মেধাবী`;
+  const promptSnippet =
+    cleanPrompt.length > 55 ? `${cleanPrompt.slice(0, 55)}...` : cleanPrompt;
+  const title = `${promptSnippet} — বিসিএস প্রশ্ন ও সমাধান`;
 
   const sourcePart = question.source ? `${question.source}। ` : "";
   const description = `${sourcePart}${cleanPrompt.slice(0, 130)}... সঠিক উত্তর ও বিস্তারিত ব্যাখ্যা সহ অনুশীলন করুন মেধাবীতে।`;
-
   const canonicalUrl = `${SITE_URL}/questions/${question.id}`;
+  const isVerified = question.adminVerified === true;
 
   return {
     title,
@@ -63,52 +71,62 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
       "মেধাবী",
     ].filter(Boolean),
     openGraph: {
-      title,
+      title: `${title} | ${SITE_NAME}`,
       description,
       url: canonicalUrl,
-      siteName: "মেধাবী (Medhavi)",
+      siteName: SITE_NAME,
       locale: "bn_BD",
       type: "article",
+      images: [DEFAULT_OG_IMAGE],
     },
     twitter: {
       card: "summary_large_image",
-      title,
+      title: `${title} | ${SITE_NAME}`,
       description,
+      images: [DEFAULT_OG_IMAGE],
     },
-    robots: {
-      index: true,
-      follow: true,
-      googleBot: {
-        index: true,
-        follow: true,
-        "max-snippet": -1,
-        "max-image-preview": "large",
-      },
-    },
+    robots: isVerified
+      ? {
+          index: true,
+          follow: true,
+          googleBot: {
+            index: true,
+            follow: true,
+            "max-snippet": -1,
+            "max-image-preview": "large",
+          },
+        }
+      : {
+          index: false,
+          follow: true,
+        },
   };
 }
 
 export default async function PublicQuestionPage(props: PageProps) {
   const { questionId } = await props.params;
-  const question = await getQuestionById(questionId);
+  const question = await getCachedQuestionById(questionId);
 
   if (!question || question.status !== "published") {
     notFound();
   }
 
   const [allSubjects, relatedQuestions] = await Promise.all([
-    getSubjects().catch(() => []),
-    getRelatedQuestions(question, 6),
+    getCachedSubjects(),
+    getCachedRelatedQuestions(question, 6),
   ]);
 
   const subject = allSubjects.find((s) => s.id === question.subjectId) || null;
   const subjectName = subject?.name || "";
 
   const cleanPrompt = cleanTextForMeta(question.question);
-  const correctOption = question.options.find((o) => o.id === question.correctOptionId);
-  const incorrectOptions = question.options.filter((o) => o.id !== question.correctOptionId);
+  const correctOption = question.options.find(
+    (o) => o.id === question.correctOptionId
+  );
+  const incorrectOptions = question.options.filter(
+    (o) => o.id !== question.correctOptionId
+  );
 
-  // 1. Google Rich Results Schema: Schema.org Quiz + Question
   const quizSchema = {
     "@context": "https://schema.org",
     "@type": "Quiz",
@@ -117,7 +135,7 @@ export default async function PublicQuestionPage(props: PageProps) {
     educationalLevel: "Competitive Examination / BCS Preliminary",
     hasPart: {
       "@type": "Question",
-      "eduQuestionType": "Multiple choice",
+      eduQuestionType: "Multiple choice",
       text: cleanPrompt,
       suggestedAnswer: incorrectOptions.map((opt) => ({
         "@type": "Answer",
@@ -140,7 +158,6 @@ export default async function PublicQuestionPage(props: PageProps) {
     },
   };
 
-  // 2. Schema.org BreadcrumbList
   const breadcrumbSchema = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
@@ -163,7 +180,7 @@ export default async function PublicQuestionPage(props: PageProps) {
               "@type": "ListItem",
               position: 3,
               name: subjectName,
-              item: `${SITE_URL}/question-bank?subjectId=${question.subjectId}`,
+              item: `${SITE_URL}/question-bank?subjectId=${encodeURIComponent(question.subjectId)}`,
             },
           ]
         : []),
@@ -178,14 +195,13 @@ export default async function PublicQuestionPage(props: PageProps) {
 
   return (
     <>
-      {/* Schema.org Structured Data for Google Rich Results */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(quizSchema) }}
+        dangerouslySetInnerHTML={{ __html: escapeJsonLd(quizSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
+        dangerouslySetInnerHTML={{ __html: escapeJsonLd(breadcrumbSchema) }}
       />
 
       <PublicQuestionView

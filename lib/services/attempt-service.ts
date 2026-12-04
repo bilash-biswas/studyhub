@@ -1,16 +1,15 @@
 import {
   getDoc,
   getDocs,
-  setDoc,
   query,
   where,
   orderBy,
   limit,
   serverTimestamp,
-  addDoc,
   writeBatch,
   doc,
   increment,
+  WriteBatch,
 } from "firebase/firestore";
 import {
   attemptsCol,
@@ -20,7 +19,7 @@ import {
   userDoc,
   db,
 } from "@/lib/firebase/firestore";
-import { Attempt, AttemptAnswer, ExamMode } from "@/types";
+import { Attempt, AttemptAnswer, ExamMode, timestampToMillis } from "@/types";
 import { calculateScore } from "@/lib/calculations/score";
 import { calculateAccuracy } from "@/lib/calculations/accuracy";
 import { calculateNextStreak, getFormattedDate } from "@/lib/calculations/streak";
@@ -33,6 +32,7 @@ export interface CreateAttemptInput {
   examId?: string;
   subjectId?: string;
   mockTestId?: string;
+  dailyDate?: string;
   mode: ExamMode;
   answers: AttemptAnswer[];
   durationSeconds: number;
@@ -40,12 +40,28 @@ export interface CreateAttemptInput {
   wrongMark?: number;
 }
 
+const MAX_OPS_PER_BATCH = 450;
+
+/**
+ * Commits queued batch mutations cleanly within Firestore's 500-op per batch limit.
+ */
+async function executeBatchedWrites(
+  enqueueFns: Array<(batch: WriteBatch) => void>
+): Promise<void> {
+  for (let i = 0; i < enqueueFns.length; i += MAX_OPS_PER_BATCH) {
+    const batch = writeBatch(db);
+    const slice = enqueueFns.slice(i, i + MAX_OPS_PER_BATCH);
+    for (const enqueue of slice) {
+      enqueue(batch);
+    }
+    await batch.commit();
+  }
+}
+
 /**
  * Saves a completed exam, practice, or challenge attempt to Firestore.
- * Atomic batch operation:
- * 1. Creates `attempts/{attemptId}`
- * 2. Updates user question statistics in `users/{uid}/questionStats/{questionId}`
- * Strictly protects free-tier limits by executing everything in one single atomic write batch.
+ * Persists subjectId/tags/correctOptionId for rich per-topic analytics and
+ * writes unified questionStats metrics shared with the Android app.
  */
 export async function recordAttempt(input: CreateAttemptInput): Promise<string> {
   const totalQuestions = input.answers.length;
@@ -81,12 +97,20 @@ export async function recordAttempt(input: CreateAttemptInput): Promise<string> 
 
   const accuracy = calculateAccuracy(correctAnswers, answeredQuestions);
   const timestamp = serverTimestamp();
-
-  // Create document reference for attempt
   const newAttemptRef = doc(attemptsCol());
   const attemptId = newAttemptRef.id;
 
-  const attemptData: Record<string, any> = {
+  const normalizedAnswers: AttemptAnswer[] = input.answers.map((ans) => ({
+    questionId: ans.questionId,
+    subjectId: ans.subjectId || input.subjectId || undefined,
+    selectedOptionId: ans.selectedOptionId ?? null,
+    correctOptionId: ans.correctOptionId,
+    isCorrect: Boolean(ans.isCorrect),
+    timeSpentSeconds: ans.timeSpentSeconds ?? 0,
+    tags: Array.isArray(ans.tags) ? ans.tags : [],
+  }));
+
+  const attemptData: Record<string, unknown> = {
     userId: input.userId,
     mode: input.mode,
     totalQuestions,
@@ -102,47 +126,53 @@ export async function recordAttempt(input: CreateAttemptInput): Promise<string> 
     startedAt: timestamp,
     submittedAt: timestamp,
     durationSeconds: input.durationSeconds,
-    answers: input.answers.map((ans) => ({
-      questionId: ans.questionId,
-      selectedOptionId: ans.selectedOptionId ?? null,
-      isCorrect: Boolean(ans.isCorrect),
-      timeSpentSeconds: ans.timeSpentSeconds ?? 0,
-    })),
+    answers: normalizedAnswers.map((ans) => {
+      const serialized: Record<string, unknown> = {
+        questionId: ans.questionId,
+        selectedOptionId: ans.selectedOptionId ?? null,
+        correctOptionId: ans.correctOptionId,
+        isCorrect: ans.isCorrect,
+        timeSpentSeconds: ans.timeSpentSeconds,
+        tags: ans.tags || [],
+      };
+      if (ans.subjectId) {
+        serialized.subjectId = ans.subjectId;
+      }
+      return serialized;
+    }),
     createdAt: timestamp,
   };
 
-  if (input.examId) {
-    attemptData.examId = input.examId;
-  }
-  if (input.subjectId) {
-    attemptData.subjectId = input.subjectId;
-  }
-  if (input.mockTestId) {
-    attemptData.mockTestId = input.mockTestId;
-  }
+  if (input.examId) attemptData.examId = input.examId;
+  if (input.subjectId) attemptData.subjectId = input.subjectId;
+  if (input.mockTestId) attemptData.mockTestId = input.mockTestId;
+  if (input.dailyDate) attemptData.dailyDate = input.dailyDate;
 
-  const batch = writeBatch(db);
-  batch.set(newAttemptRef, attemptData);
+  const ops: Array<(batch: WriteBatch) => void> = [
+    (batch) => batch.set(newAttemptRef, attemptData),
+  ];
 
-  // Update question stats for answered questions
-  for (const ans of input.answers) {
+  // Update unified questionStats for answered questions
+  for (const ans of normalizedAnswers) {
     if (ans.selectedOptionId) {
       const qStatRef = userQuestionStatDoc(input.userId, ans.questionId);
-      batch.set(
-        qStatRef,
-        {
-          questionId: ans.questionId,
-          selectedOptionId: ans.selectedOptionId,
-          isCorrect: ans.isCorrect,
-          lastAttemptAt: timestamp,
-        },
-        { merge: true }
-      );
+      const statPayload: Record<string, unknown> = {
+        questionId: ans.questionId,
+        selectedOptionId: ans.selectedOptionId,
+        isCorrect: ans.isCorrect,
+        attempts: increment(1),
+        correctCount: increment(ans.isCorrect ? 1 : 0),
+        wrongCount: increment(ans.isCorrect ? 0 : 1),
+        incorrectCount: ans.isCorrect ? 0 : increment(1),
+        lastAttemptAt: timestamp,
+      };
+      if (ans.subjectId) {
+        statPayload.subjectId = ans.subjectId;
+      }
+      ops.push((batch) => batch.set(qStatRef, statPayload, { merge: true }));
     }
   }
 
-
-  // Update user profile metrics & streak in the same atomic batch
   let userDisplayName = input.displayName;
   let userPhotoURL = input.photoURL || null;
 
@@ -164,7 +194,7 @@ export async function recordAttempt(input: CreateAttemptInput): Promise<string> 
         todayDate: getFormattedDate(),
       });
 
-      const userUpdatePayload: Record<string, any> = {
+      const userUpdatePayload: Record<string, unknown> = {
         totalAttempts: increment(1),
         totalQuestionsAnswered: increment(answeredQuestions),
         totalCorrect: increment(correctAnswers),
@@ -177,15 +207,14 @@ export async function recordAttempt(input: CreateAttemptInput): Promise<string> 
         userUpdatePayload.lastPracticeDate = streakRes.lastPracticeDate;
       }
 
-      batch.update(userDoc(input.userId), userUpdatePayload);
+      ops.push((batch) => batch.update(userDoc(input.userId), userUpdatePayload));
     }
   } catch (err) {
     console.warn("Could not batch update user profile streak:", err);
   }
 
-  await batch.commit();
+  await executeBatchedWrites(ops);
 
-  // Asynchronously record leaderboard points without blocking
   recordLeaderboardScore({
     userId: input.userId,
     displayName: userDisplayName || "Candidate",
@@ -237,7 +266,7 @@ export async function getUserRecentAttempts(
       id: d.id,
       ...d.data(),
     })) as Attempt[];
-  } catch (error) {
+  } catch {
     try {
       const fallbackQ = query(
         attemptsCol(),
@@ -249,13 +278,11 @@ export async function getUserRecentAttempts(
         id: d.id,
         ...d.data(),
       })) as Attempt[];
-      return list.sort((a: any, b: any) => {
-        const tA = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime();
-        const tB = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime();
-        return tB - tA;
-      }).slice(0, maxCount);
-    } catch {
-      console.error("Error fetching user attempts:", error);
+      return list
+        .sort((a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt))
+        .slice(0, maxCount);
+    } catch (err) {
+      console.error("Error fetching user attempts:", err);
       return [];
     }
   }
@@ -269,7 +296,6 @@ export async function getUserRecordedAnswers(
 ): Promise<Record<string, { selectedOptionId: string; isCorrect: boolean }>> {
   const result: Record<string, { selectedOptionId: string; isCorrect: boolean }> = {};
   try {
-    // 1. Check user question stats
     const statsSnap = await getDocs(userQuestionStatsCol(userId));
     statsSnap.docs.forEach((d) => {
       const data = d.data();
@@ -281,7 +307,6 @@ export async function getUserRecordedAnswers(
       }
     });
 
-    // 2. Also check recent attempts for any answers not yet in stats
     const recentAttempts = await getUserRecentAttempts(userId, 10);
     for (const att of recentAttempts) {
       if (att.answers && Array.isArray(att.answers)) {
@@ -300,4 +325,3 @@ export async function getUserRecordedAnswers(
   }
   return result;
 }
-

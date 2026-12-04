@@ -11,7 +11,10 @@ const firebaseConfig = {
   measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID,
 };
 
-// Singleton initialization to prevent multiple instances during hot-reloading
+/**
+ * Returns the singleton Firebase App instance to prevent duplicate
+ * initialization during Next.js hot reloads.
+ */
 export function getFirebaseApp(): FirebaseApp {
   if (getApps().length > 0) {
     return getApp();
@@ -22,16 +25,21 @@ export function getFirebaseApp(): FirebaseApp {
 
 export const app = getFirebaseApp();
 
-let analyticsInstance: Analytics | null = null;
-if (typeof window !== "undefined") {
-  isSupported().then((supported) => {
-    if (supported) {
-      analyticsInstance = getAnalytics(app);
-    }
-  }).catch(() => {
-    // Gracefully ignore environments without IndexedDB or Analytics support
-  });
+let analyticsPromise: Promise<Analytics | null> | null = null;
+
+/**
+ * Lazily resolves Firebase Analytics in supported browser contexts.
+ */
+export function getFirebaseAnalytics(): Promise<Analytics | null> {
+  if (typeof window === "undefined") {
+    return Promise.resolve(null);
+  }
+  if (!analyticsPromise) {
+    analyticsPromise = isSupported()
+      .then((supported) => (supported ? getAnalytics(app) : null))
+      .catch(() => null);
+  }
+  return analyticsPromise;
 }
 
-export const analytics = analyticsInstance;
 export default app;

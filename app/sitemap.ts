@@ -1,69 +1,49 @@
 import { MetadataRoute } from "next";
 import { BCS_BATCHES } from "@/lib/constants/bcs-batches";
+import { SITE_URL } from "@/lib/constants/site";
+
+export const revalidate = 86400;
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = "https://medhavi-nine.vercel.app";
   const now = new Date();
 
   const staticRoutes: MetadataRoute.Sitemap = [
     {
-      url: `${baseUrl}`,
+      url: SITE_URL,
       lastModified: now,
       changeFrequency: "daily",
       priority: 1.0,
     },
     {
-      url: `${baseUrl}/bcs`,
+      url: `${SITE_URL}/bcs`,
       lastModified: now,
       changeFrequency: "daily",
       priority: 0.95,
     },
     {
-      url: `${baseUrl}/download`,
+      url: `${SITE_URL}/question-bank`,
+      lastModified: now,
+      changeFrequency: "daily",
+      priority: 0.9,
+    },
+    {
+      url: `${SITE_URL}/daily`,
+      lastModified: now,
+      changeFrequency: "daily",
+      priority: 0.85,
+    },
+    {
+      url: `${SITE_URL}/download`,
       lastModified: now,
       changeFrequency: "weekly",
-      priority: 0.95,
-    },
-    {
-      url: `${baseUrl}/question-bank`,
-      lastModified: now,
-      changeFrequency: "daily",
       priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/practice`,
-      lastModified: now,
-      changeFrequency: "daily",
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/exams`,
-      lastModified: now,
-      changeFrequency: "daily",
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/leaderboard`,
-      lastModified: now,
-      changeFrequency: "hourly",
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/login`,
-      lastModified: now,
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/register`,
-      lastModified: now,
-      changeFrequency: "monthly",
-      priority: 0.8,
     },
   ];
 
-  const batchRoutes: MetadataRoute.Sitemap = BCS_BATCHES.filter((b) => b.id !== "").map((b) => ({
-    url: `${baseUrl}/bcs/${b.id}`,
+  const batchRoutes: MetadataRoute.Sitemap = BCS_BATCHES.filter(
+    (b) => b.id !== ""
+  ).map((b) => ({
+    url: `${SITE_URL}/bcs/${b.id}`,
     lastModified: now,
     changeFrequency: "weekly",
     priority: 0.85,

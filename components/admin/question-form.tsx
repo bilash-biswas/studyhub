@@ -1,23 +1,24 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { doc } from "firebase/firestore";
 import {
-  HelpCircle,
   Check,
   Plus,
   Trash2,
   Eye,
-  Upload,
   AlertCircle,
   Save,
   ArrowLeft,
   ShieldCheck,
   ShieldAlert,
 } from "lucide-react";
-import { Question, Exam, Subject } from "@/types";
+import { Question, Exam, Subject, getErrorMessage } from "@/types";
+import { questionsCol } from "@/lib/firebase/firestore";
 import { questionSchema, QuestionFormData } from "@/lib/validations/question";
 import { getExams } from "@/lib/services/exam-service";
 import { getSubjects, getSubjectsByExamId } from "@/lib/services/subject-service";
@@ -40,21 +41,41 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
   const { user } = useAuth();
   const [exams, setExams] = useState<Exam[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [loadingCatalogs, setLoadingCatalogs] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
-  const [tagsInput, setTagsInput] = useState(initialQuestion?.tags.join(", ") || "");
+  const [tagsOverride, setTagsOverride] = useState<{
+    baseId: string;
+    value: string;
+  } | null>(null);
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
-  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(
-    initialQuestion?.imageUrl || null
-  );
+  const [imageOverride, setImageOverride] = useState<{
+    baseId: string;
+    value: string | null;
+  } | null>(null);
+  const baseQuestionKey = `${initialQuestion?.id || ""}:${initialQuestion?.tags?.join(",") || ""}:${initialQuestion?.imageUrl || ""}`;
+  const tagsInput =
+    tagsOverride && tagsOverride.baseId === baseQuestionKey
+      ? tagsOverride.value
+      : initialQuestion?.tags.join(", ") || "";
+  const imagePreviewUrl =
+    imageOverride && imageOverride.baseId === baseQuestionKey
+      ? imageOverride.value
+      : initialQuestion?.imageUrl || null;
+  const blobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+      }
+    };
+  }, []);
 
   const {
     register,
     handleSubmit,
     control,
-    watch,
     setValue,
     getValues,
     reset,
@@ -93,12 +114,13 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
     name: "options",
   });
 
-  const selectedExamId = watch("examId");
-  const watchQuestion = watch("question");
-  const watchOptions = watch("options") || [];
-  const watchExplanation = watch("explanation");
-  const watchCorrectOptionId = watch("correctOptionId");
-  const watchAdminVerified = watch("adminVerified");
+  const selectedExamId = useWatch({ control, name: "examId" });
+  const watchQuestion = useWatch({ control, name: "question" });
+  const watchedOptions = useWatch({ control, name: "options" });
+  const watchOptions = watchedOptions || [];
+  const watchExplanation = useWatch({ control, name: "explanation" });
+  const watchCorrectOptionId = useWatch({ control, name: "correctOptionId" });
+  const watchAdminVerified = useWatch({ control, name: "adminVerified" });
 
   // Keep form in sync when initialQuestion is loaded or updated
   useEffect(() => {
@@ -128,15 +150,12 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
         status: initialQuestion.status || "published",
         adminVerified: initialQuestion.adminVerified ?? false,
       });
-      setTagsInput(initialQuestion.tags?.join(", ") || "");
-      setImagePreviewUrl(initialQuestion.imageUrl || null);
     }
   }, [initialQuestion, reset]);
 
   // Load active exams & auto-sync examId
   useEffect(() => {
     async function fetchCatalogs() {
-      setLoadingCatalogs(true);
       const examList = await getExams(true);
       setExams(examList);
 
@@ -154,9 +173,8 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
           }
         }
       }
-      setLoadingCatalogs(false);
     }
-    fetchCatalogs();
+    void fetchCatalogs();
   }, [initialQuestion, setValue, getValues]);
 
   // Filter subjects when examId changes & auto-sync subjectId
@@ -192,7 +210,7 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
   // Handle Tag Input Change
   const handleTagsChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
-    setTagsInput(raw);
+    setTagsOverride({ baseId: baseQuestionKey, value: raw });
     const parsed = raw
       .split(",")
       .map((t) => t.trim().toLowerCase())
@@ -208,8 +226,13 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
         setFormError("Image must be smaller than 5 MB");
         return;
       }
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+      }
+      const nextPreviewUrl = URL.createObjectURL(file);
+      blobUrlRef.current = nextPreviewUrl;
       setSelectedImageFile(file);
-      setImagePreviewUrl(URL.createObjectURL(file));
+      setImageOverride({ baseId: baseQuestionKey, value: nextPreviewUrl });
     }
   };
 
@@ -219,11 +242,11 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
 
     try {
       let finalImageUrl = data.imageUrl || null;
+      const targetQuestionId =
+        isEdit && initialQuestion ? initialQuestion.id : doc(questionsCol()).id;
 
-      // Handle image upload if a file was selected
       if (selectedImageFile) {
-        const questionId = initialQuestion?.id || `q_${Date.now()}`;
-        finalImageUrl = await uploadQuestionImage(selectedImageFile, questionId);
+        finalImageUrl = await uploadQuestionImage(selectedImageFile, targetQuestionId);
       }
 
       if (isEdit && initialQuestion) {
@@ -244,30 +267,33 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
           updatedBy: user?.uid || "admin",
         });
       } else {
-        await createQuestion({
-          examId: data.examId,
-          subjectId: data.subjectId,
-          question: data.question,
-          options: data.options,
-          correctOptionId: data.correctOptionId,
-          explanation: data.explanation,
-          difficulty: data.difficulty,
-          year: data.year ?? undefined,
-          source: data.source,
-          tags: data.tags,
-          status: data.status,
-          adminVerified: Boolean(data.adminVerified),
-          imageUrl: finalImageUrl,
-          createdBy: user?.uid || "admin",
-          updatedBy: user?.uid || "admin",
-        });
+        await createQuestion(
+          {
+            examId: data.examId,
+            subjectId: data.subjectId,
+            question: data.question,
+            options: data.options,
+            correctOptionId: data.correctOptionId,
+            explanation: data.explanation,
+            difficulty: data.difficulty,
+            year: data.year ?? undefined,
+            source: data.source,
+            tags: data.tags,
+            status: data.status,
+            adminVerified: Boolean(data.adminVerified),
+            imageUrl: finalImageUrl,
+            createdBy: user?.uid || "admin",
+            updatedBy: user?.uid || "admin",
+          },
+          targetQuestionId
+        );
       }
 
       router.push("/admin/questions");
       router.refresh();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Error saving question:", err);
-      setFormError(err?.message || "Failed to save question. Please check all fields.");
+      setFormError(getErrorMessage(err, "Failed to save question. Please check all fields."));
     } finally {
       setIsSubmitting(false);
     }
@@ -607,7 +633,7 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
                         type="button"
                         onClick={() => {
                           setSelectedImageFile(null);
-                          setImagePreviewUrl(null);
+                          setImageOverride({ baseId: baseQuestionKey, value: null });
                           setValue("imageUrl", null);
                         }}
                         className="text-xs text-red-600 hover:underline"
@@ -718,7 +744,14 @@ export function QuestionForm({ initialQuestion, isEdit = false }: QuestionFormPr
                 {/* Image Preview */}
                 {imagePreviewUrl && (
                   <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 max-h-48 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-                    <img src={imagePreviewUrl} alt="Question preview" className="max-h-48 object-contain" />
+                    <Image
+                      src={imagePreviewUrl}
+                      alt="Question preview"
+                      width={600}
+                      height={240}
+                      unoptimized
+                      className="w-auto h-auto max-h-48 object-contain"
+                    />
                   </div>
                 )}
 

@@ -72,36 +72,42 @@ export async function compressImageToWebP(
   });
 }
 
+function getFileExtensionForMime(mimeType: string): string {
+  if (mimeType === "image/png") return "png";
+  if (mimeType === "image/jpeg" || mimeType === "image/jpg") return "jpg";
+  return "webp";
+}
+
 /**
- * Uploads a question diagram or chart image after compressing to WebP
+ * Uploads a question diagram or chart image after compressing to WebP.
  */
 export async function uploadQuestionImage(
   file: File,
   questionId: string
 ): Promise<string> {
   const compressedBlob = await compressImageToWebP(file, 1000, 0.82);
-  const storageRef = ref(storage, `question-images/${questionId}/image.webp`);
+  const contentType = compressedBlob.type || file.type || "image/webp";
+  const ext = getFileExtensionForMime(contentType);
+  const storageRef = ref(storage, `question-images/${questionId}/image.${ext}`);
 
-  await uploadBytes(storageRef, compressedBlob, {
-    contentType: "image/webp",
-  });
+  await uploadBytes(storageRef, compressedBlob, { contentType });
 
   return getDownloadURL(storageRef);
 }
 
 /**
- * Uploads a user avatar after compressing to WebP
+ * Uploads a user avatar after compressing to WebP.
  */
 export async function uploadUserAvatar(
   file: File,
   userId: string
 ): Promise<string> {
   const compressedBlob = await compressImageToWebP(file, 400, 0.85);
-  const storageRef = ref(storage, `user-avatars/${userId}/avatar.webp`);
+  const contentType = compressedBlob.type || file.type || "image/webp";
+  const ext = getFileExtensionForMime(contentType);
+  const storageRef = ref(storage, `user-avatars/${userId}/avatar.${ext}`);
 
-  await uploadBytes(storageRef, compressedBlob, {
-    contentType: "image/webp",
-  });
+  await uploadBytes(storageRef, compressedBlob, { contentType });
 
   return getDownloadURL(storageRef);
 }

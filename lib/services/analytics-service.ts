@@ -1,18 +1,18 @@
 import {
   getDocs,
+  getCountFromServer,
   query,
   where,
   orderBy,
   limit,
   deleteDoc,
-  updateDoc,
 } from "firebase/firestore";
 import {
   attemptsCol,
   userQuestionStatsCol,
   userQuestionStatDoc,
 } from "@/lib/firebase/firestore";
-import { Attempt } from "@/types";
+import { Attempt, FirestoreTimestamp } from "@/types";
 import { calculateAccuracy } from "@/lib/calculations/accuracy";
 import {
   AreaStats,
@@ -23,7 +23,7 @@ import {
 export interface UserMistakeStat {
   questionId: string;
   isCorrect: boolean;
-  lastAttemptAt?: any;
+  lastAttemptAt?: FirestoreTimestamp;
 }
 
 export interface UserAnalyticsOverview {
@@ -37,6 +37,23 @@ export interface UserAnalyticsOverview {
   rankedSubjects: ClassifiedArea[];
   rankedTags: ClassifiedArea[];
   weakAreas: ClassifiedArea[];
+}
+
+/**
+ * Fetches exact mistake count for dashboard cards using 1 aggregation read.
+ */
+export async function getUserMistakeCount(userId: string): Promise<number> {
+  try {
+    const q = query(
+      userQuestionStatsCol(userId),
+      where("isCorrect", "==", false)
+    );
+    const snap = await getCountFromServer(q);
+    return snap.data().count;
+  } catch {
+    const ids = await getUserMistakeQuestionIds(userId);
+    return ids.length;
+  }
 }
 
 /**
@@ -68,7 +85,7 @@ export async function getUserMistakeStats(userId: string): Promise<UserMistakeSt
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({
       questionId: d.data().questionId || d.id,
-      isCorrect: d.data().isCorrect,
+      isCorrect: Boolean(d.data().isCorrect),
       lastAttemptAt: d.data().lastAttemptAt,
     }));
   } catch (error) {
@@ -78,7 +95,7 @@ export async function getUserMistakeStats(userId: string): Promise<UserMistakeSt
 }
 
 /**
- * Removes a question from the user's Mistake Bank (e.g. after mastering it or dismissing).
+ * Removes a question from the user's Mistake Bank.
  */
 export async function removeMistake(userId: string, questionId: string): Promise<void> {
   try {
@@ -90,8 +107,9 @@ export async function removeMistake(userId: string, questionId: string): Promise
 }
 
 /**
- * Computes deep user analytics from the user's attempts history (up to recent 50 attempts).
- * Strictly guards Firestore read limits.
+ * Computes deep user analytics from up to recent 50 attempts.
+ * Aggregates per-answer subjectId (including multi-subject mock & daily attempts)
+ * and falls back cleanly to attempt-level subjectId for older attempts.
  */
 export async function getUserAggregatedAnalytics(
   userId: string,
@@ -123,18 +141,27 @@ export async function getUserAggregatedAnalytics(
       totalSkipped += att.skippedQuestions || 0;
       totalStudyTimeSeconds += att.durationSeconds || 0;
 
-      // Group by subject if subjectId exists
-      if (att.subjectId) {
-        if (!subjectMap[att.subjectId]) {
-          subjectMap[att.subjectId] = { attempts: 0, correct: 0 };
-        }
-        subjectMap[att.subjectId].attempts += att.answeredQuestions || 0;
-        subjectMap[att.subjectId].correct += att.correctAnswers || 0;
-      }
+      let hadPerAnswerSubject = false;
 
-      // Group by tags from answers
       if (att.answers && Array.isArray(att.answers)) {
         for (const ans of att.answers) {
+          if (ans.subjectId) {
+            hadPerAnswerSubject = true;
+          }
+
+          if (ans.selectedOptionId) {
+            const subKey = ans.subjectId || att.subjectId;
+            if (subKey) {
+              if (!subjectMap[subKey]) {
+                subjectMap[subKey] = { attempts: 0, correct: 0 };
+              }
+              subjectMap[subKey].attempts += 1;
+              if (ans.isCorrect) {
+                subjectMap[subKey].correct += 1;
+              }
+            }
+          }
+
           if (ans.tags && Array.isArray(ans.tags)) {
             for (const tag of ans.tags) {
               const cleanTag = tag.trim().toLowerCase();
@@ -152,11 +179,19 @@ export async function getUserAggregatedAnalytics(
           }
         }
       }
+
+      // Fallback for legacy attempt docs missing per-answer subjects/answers array
+      if (!hadPerAnswerSubject && att.subjectId && (!att.answers || att.answers.length === 0)) {
+        if (!subjectMap[att.subjectId]) {
+          subjectMap[att.subjectId] = { attempts: 0, correct: 0 };
+        }
+        subjectMap[att.subjectId].attempts += att.answeredQuestions || 0;
+        subjectMap[att.subjectId].correct += att.correctAnswers || 0;
+      }
     }
 
     const overallAccuracy = calculateAccuracy(totalCorrect, totalAnswered);
 
-    // Build subject AreaStats
     const subjectAreas: AreaStats[] = Object.entries(subjectMap).map(
       ([subId, data]) => ({
         id: subId,
@@ -166,7 +201,6 @@ export async function getUserAggregatedAnalytics(
       })
     );
 
-    // Build tag AreaStats
     const tagAreas: AreaStats[] = Object.entries(tagMap).map(([tag, data]) => ({
       id: tag,
       name: `#${tag}`,
@@ -177,10 +211,9 @@ export async function getUserAggregatedAnalytics(
     const rankedSubjects = rankAreasByWeakness(subjectAreas);
     const rankedTags = rankAreasByWeakness(tagAreas);
 
-    // Combined weak areas (tier === "weak" or tier === "needs_improvement")
     const weakAreas = [
       ...rankedSubjects.filter((s) => s.tier === "weak" || s.tier === "needs_improvement"),
-      ...rankedTags.filter((t) => t.tier === "weak"),
+      ...rankedTags.filter((tag) => tag.tier === "weak"),
     ];
 
     return {

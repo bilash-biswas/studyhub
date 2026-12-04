@@ -1,26 +1,25 @@
 import {
-  getDoc,
   getDocs,
   setDoc,
   updateDoc,
-  deleteDoc,
+  runTransaction,
   query,
   where,
   orderBy,
   limit,
   serverTimestamp,
-  increment,
   onSnapshot,
   doc,
   Unsubscribe,
 } from "firebase/firestore";
 import {
+  db,
   liveRoomsCol,
   liveRoomDoc,
   liveRoomPlayersCol,
   liveRoomPlayerDoc,
 } from "@/lib/firebase/firestore";
-import { LiveRoom, LivePlayer, LivePlayerAnswer } from "@/types";
+import { LiveRoom, LivePlayer } from "@/types";
 
 /**
  * Generates a clean, readable 6-character room code (e.g. "BCS892")
@@ -44,7 +43,7 @@ export interface CreateLiveRoomInput {
 }
 
 /**
- * Creates a new real-time quiz room with host enrolled
+ * Creates a new real-time quiz room with host enrolled.
  */
 export async function createLiveRoom(input: CreateLiveRoomInput): Promise<string> {
   const code = generateRoomCode();
@@ -63,17 +62,16 @@ export async function createLiveRoom(input: CreateLiveRoomInput): Promise<string
     status: "waiting",
     timePerQuestion: input.timePerQuestion || 20,
     playerCount: 1,
-    maxPlayers: 20, // Strict free-tier quota safeguard
+    maxPlayers: 20,
     createdAt: timestamp,
     updatedAt: timestamp,
   };
 
   await setDoc(roomRef, roomData);
 
-  // Add host as first player in subcollection
   await setDoc(liveRoomPlayerDoc(roomId, input.hostId), {
     uid: input.hostId,
-    displayName: input.hostName,
+    displayName: input.hostName || "Host Candidate",
     photoURL: null,
     score: 0,
     joinedAt: timestamp,
@@ -83,7 +81,7 @@ export async function createLiveRoom(input: CreateLiveRoomInput): Promise<string
 }
 
 /**
- * Finds an active room by its 6-character join code
+ * Finds an active room by its 6-character join code.
  */
 export async function findRoomByCode(code: string): Promise<LiveRoom | null> {
   const cleanCode = code.toUpperCase().trim();
@@ -106,32 +104,37 @@ export async function findRoomByCode(code: string): Promise<LiveRoom | null> {
 }
 
 /**
- * Joins a player into a live room
+ * Atomically joins a player into a live room within a Firestore transaction
+ * so concurrent joins cannot overflow `maxPlayers`.
  */
 export async function joinLiveRoom(
   roomId: string,
   player: { uid: string; displayName: string; photoURL?: string | null }
 ): Promise<void> {
-  const roomSnap = await getDoc(liveRoomDoc(roomId));
-  if (!roomSnap.exists()) {
-    throw new Error("Room does not exist.");
-  }
-
-  const room = roomSnap.data() as LiveRoom;
-  if (room.status === "finished") {
-    throw new Error("This quiz room has already ended.");
-  }
-
-  // Check if player already in room
+  const roomRef = liveRoomDoc(roomId);
   const playerRef = liveRoomPlayerDoc(roomId, player.uid);
-  const playerSnap = await getDoc(playerRef);
 
-  if (!playerSnap.exists()) {
+  await runTransaction(db, async (tx) => {
+    const roomSnap = await tx.get(roomRef);
+    if (!roomSnap.exists()) {
+      throw new Error("Room does not exist.");
+    }
+
+    const room = roomSnap.data() as LiveRoom;
+    if (room.status === "finished") {
+      throw new Error("This quiz room has already ended.");
+    }
+
+    const playerSnap = await tx.get(playerRef);
+    if (playerSnap.exists()) {
+      return;
+    }
+
     if (room.playerCount >= room.maxPlayers) {
       throw new Error(`Room is full (Maximum ${room.maxPlayers} players allowed).`);
     }
 
-    await setDoc(playerRef, {
+    tx.set(playerRef, {
       uid: player.uid,
       displayName: player.displayName || "Candidate",
       photoURL: player.photoURL || null,
@@ -139,15 +142,15 @@ export async function joinLiveRoom(
       joinedAt: serverTimestamp(),
     });
 
-    await updateDoc(liveRoomDoc(roomId), {
-      playerCount: increment(1),
+    tx.update(roomRef, {
+      playerCount: room.playerCount + 1,
       updatedAt: serverTimestamp(),
     });
-  }
+  });
 }
 
 /**
- * Subscribes to live room metadata updates in real-time
+ * Subscribes to live room metadata updates in real-time.
  */
 export function subscribeToRoom(
   roomId: string,
@@ -167,7 +170,7 @@ export function subscribeToRoom(
 }
 
 /**
- * Subscribes to player scoreboard in real-time
+ * Subscribes to player scoreboard in real-time.
  */
 export function subscribeToPlayers(
   roomId: string,
@@ -178,6 +181,7 @@ export function subscribeToPlayers(
     q,
     (snap) => {
       const players = snap.docs.map((d) => ({
+        uid: d.id,
         ...d.data(),
       })) as LivePlayer[];
       onUpdate(players);
@@ -187,7 +191,7 @@ export function subscribeToPlayers(
 }
 
 /**
- * Host: Starts the quiz game
+ * Host: Starts the quiz game.
  */
 export async function startLiveRoom(roomId: string): Promise<void> {
   await updateDoc(liveRoomDoc(roomId), {
@@ -199,7 +203,8 @@ export async function startLiveRoom(roomId: string): Promise<void> {
 }
 
 /**
- * Player: Submits an answer for the current active question
+ * Player: Transactionally submits an answer for the current active question,
+ * preventing duplicate score inflation on reloads or double clicks.
  */
 export async function submitLiveAnswer(
   roomId: string,
@@ -213,19 +218,34 @@ export async function submitLiveAnswer(
   }
 ): Promise<void> {
   const playerRef = liveRoomPlayerDoc(roomId, uid);
-  await updateDoc(playerRef, {
-    score: increment(answer.pointsEarned),
-    currentAnswer: {
-      questionIndex: answer.questionIndex,
-      selectedOptionId: answer.selectedOptionId,
-      isCorrect: answer.isCorrect,
-      timeSpentSeconds: answer.timeSpentSeconds,
-    },
+  const safePoints = Math.min(1000, Math.max(0, Math.round(answer.pointsEarned)));
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(playerRef);
+    if (!snap.exists()) {
+      throw new Error("Player not registered in this room.");
+    }
+
+    const data = snap.data() as LivePlayer;
+    if (data.currentAnswer?.questionIndex === answer.questionIndex) {
+      return;
+    }
+
+    const currentScore = typeof data.score === "number" ? data.score : 0;
+    tx.update(playerRef, {
+      score: currentScore + safePoints,
+      currentAnswer: {
+        questionIndex: answer.questionIndex,
+        selectedOptionId: answer.selectedOptionId,
+        isCorrect: answer.isCorrect,
+        timeSpentSeconds: answer.timeSpentSeconds,
+      },
+    });
   });
 }
 
 /**
- * Host: Advances to next question or concludes game
+ * Host: Advances to next question or concludes game.
  */
 export async function advanceLiveQuestion(
   roomId: string,

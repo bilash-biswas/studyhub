@@ -6,7 +6,6 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy,
   serverTimestamp,
   addDoc,
 } from "firebase/firestore";
@@ -14,21 +13,27 @@ import { mockTestsCol, mockTestDoc } from "@/lib/firebase/firestore";
 import { MockTest } from "@/types";
 
 /**
- * Fetches all published mock tests, optionally filtered by exam.
+ * Fetches mock tests, optionally filtered by exam.
+ * Pass includeUnpublished = true in Admin views to include drafts.
  */
-export async function getMockTests(examId?: string): Promise<MockTest[]> {
+export async function getMockTests(
+  examId?: string,
+  includeUnpublished: boolean = false
+): Promise<MockTest[]> {
   try {
-    let q = query(
-      mockTestsCol(),
-      where("isPublished", "==", true)
-    );
-
-    if (examId) {
+    let q;
+    if (includeUnpublished) {
+      q = examId
+        ? query(mockTestsCol(), where("examId", "==", examId))
+        : query(mockTestsCol());
+    } else if (examId) {
       q = query(
         mockTestsCol(),
         where("isPublished", "==", true),
         where("examId", "==", examId)
       );
+    } else {
+      q = query(mockTestsCol(), where("isPublished", "==", true));
     }
 
     const snapshot = await getDocs(q);
@@ -104,11 +109,11 @@ export async function deleteMockTest(id: string): Promise<void> {
 }
 
 /**
- * Seeds realistic default mock tests if none exist.
+ * Admin-only: Seeds default mock tests if none exist.
  */
 export async function seedSampleMockTests(availableQuestionIds: string[]): Promise<void> {
   try {
-    const existing = await getMockTests();
+    const existing = await getMockTests(undefined, true);
     if (existing.length > 0) return;
 
     const bcsTest: Omit<MockTest, "id" | "createdAt" | "updatedAt"> = {

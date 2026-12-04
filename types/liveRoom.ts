@@ -1,3 +1,5 @@
+import { FirestoreTimestamp } from "./common";
+
 export type LiveRoomStatus = "waiting" | "in_progress" | "showing_result" | "finished";
 
 export interface LivePlayerAnswer {
@@ -13,7 +15,7 @@ export interface LivePlayer {
   photoURL?: string | null;
   score: number;
   currentAnswer?: LivePlayerAnswer;
-  joinedAt: any;
+  joinedAt: FirestoreTimestamp;
 }
 
 export interface LiveRoom {
@@ -27,9 +29,9 @@ export interface LiveRoom {
   currentQuestionIndex: number;
   status: LiveRoomStatus;
   timePerQuestion: number; // in seconds, e.g. 20 or 30
-  questionStartedAt?: any;
+  questionStartedAt?: FirestoreTimestamp;
   playerCount: number;
   maxPlayers: number; // default 20 to protect free-tier
-  createdAt: any;
-  updatedAt: any;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
 }

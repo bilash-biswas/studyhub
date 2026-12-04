@@ -20,8 +20,6 @@ import {
   Share2,
   Copy,
   Check,
-  CheckCircle2,
-  BookOpen,
   Timer,
   Zap,
 } from "lucide-react";
@@ -87,9 +85,9 @@ export default function LeaderboardPage() {
   const isUserFirst = userRankIndex === 0;
 
   const challengeShareText = useMemo(() => {
-    const pts = userEntry ? userEntry.score : 3;
+    const pts = userEntry ? userEntry.score : (topThree[0]?.score ?? 0);
     return `🏆 আমি মেধাবী ডেইলি ব্রেন টিজারে ${toBnDigits(pts)} পয়েন্ট পেয়ে আজকের জাতীয় মেধাতালিকায় শীর্ষে আছি!\n\nআপনি কি আমার স্কোর ভাঙতে পারবেন? আজই খেলুন:\n👉 https://medhavi-nine.vercel.app/daily`;
-  }, [userEntry]);
+  }, [userEntry, topThree]);
 
   const handleCopyChallenge = async () => {
     try {

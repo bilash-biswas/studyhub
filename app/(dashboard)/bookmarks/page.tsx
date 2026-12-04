@@ -18,13 +18,13 @@ import { StudyQuestionCard } from "@/components/question-bank/study-question-car
 import { QuestionCardSkeleton } from "@/components/ui/skeletons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { createSessionId } from "@/lib/utils";
 import {
   Bookmark,
   Sparkles,
   Search,
   Eye,
   EyeOff,
-  Filter,
 } from "lucide-react";
 
 export default function BookmarksPage() {
@@ -111,7 +111,7 @@ export default function BookmarksPage() {
 
   const handlePracticeQuestions = (targetQuestions: Question[]) => {
     if (targetQuestions.length === 0) return;
-    const newSessionId = `bookmarks_${Date.now()}`;
+    const newSessionId = createSessionId("bookmarks");
     const config = {
       questionIds: targetQuestions.map((q) => q.id),
       count: targetQuestions.length,
@@ -182,7 +182,7 @@ export default function BookmarksPage() {
             variant="outline"
             size="sm"
             onClick={() => setGlobalRevealed((prev) => !prev)}
-            className="text-xs gap-1.5 h-9 border-slate-200 dark:border-slate-750"
+            className="text-xs gap-1.5 h-9 border-slate-200 dark:border-slate-700"
           >
             {globalRevealed ? (
               <>
@@ -229,9 +229,10 @@ export default function BookmarksPage() {
             <select
               value={selectedExamId}
               onChange={(e) => setSelectedExamId(e.target.value)}
+              aria-label={t("পরীক্ষা অনুযায়ী ফিল্টার", "Filter by exam")}
               className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100"
             >
-              <option value="all">All Exams</option>
+              <option value="all">{t("সকল পরীক্ষা", "All Exams")}</option>
               {exams.map((ex) => (
                 <option key={ex.id} value={ex.id}>
                   {ex.name}
@@ -243,9 +244,10 @@ export default function BookmarksPage() {
             <select
               value={selectedSubjectId}
               onChange={(e) => setSelectedSubjectId(e.target.value)}
+              aria-label={t("বিষয় অনুযায়ী ফিল্টার", "Filter by subject")}
               className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100"
             >
-              <option value="all">All Subjects</option>
+              <option value="all">{t("সকল বিষয়", "All Subjects")}</option>
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
                   {sub.name}
@@ -257,11 +259,13 @@ export default function BookmarksPage() {
 
         <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
           <div>
-            Showing <strong className="text-slate-700 dark:text-slate-300">{filteredQuestions.length}</strong> of{" "}
-            {questions.length} saved bookmarks
+            {t(
+              `মোট ${n(questions.length)}টির মধ্যে ${n(filteredQuestions.length)}টি বুকমার্ক প্রদর্শিত হচ্ছে`,
+              `Showing ${filteredQuestions.length} of ${questions.length} saved bookmarks`
+            )}
           </div>
           <div className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">
-            💡 অপশনে ক্লিক করে নিজের উত্তর যাচাই করুন
+            {t("💡 অপশনে ক্লিক করে নিজের উত্তর যাচাই করুন", "💡 Click an option to test your memory")}
           </div>
         </div>
       </div>
@@ -274,13 +278,19 @@ export default function BookmarksPage() {
           </div>
           <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
             {questions.length === 0
-              ? "No Bookmarked Questions Yet"
-              : "No Bookmarks Match Current Filter"}
+              ? t("এখনো কোনো প্রশ্ন বুকমার্ক করা হয়নি", "No Bookmarked Questions Yet")
+              : t("বর্তমান ফিল্টারে কোনো বুকমার্ক পাওয়া যায়নি", "No Bookmarks Match Current Filter")}
           </h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
             {questions.length === 0
-              ? "প্রশ্ন ব্যাংক অথবা প্র্যাকটিস সেশনের সময় বুকমার্ক আইকনে ক্লিক করে প্রয়োজনীয় প্রশ্নাবলি এখানে সংরক্ষণ করতে পারেন।"
-              : "অন্য কিওয়ার্ড অথবা বিষয় ফিল্টার পরিবর্তন করে দেখুন।"}
+              ? t(
+                  "প্রশ্ন ব্যাংক অথবা প্র্যাকটিস সেশনের সময় বুকমার্ক আইকনে ক্লিক করে প্রয়োজনীয় প্রশ্নাবলি এখানে সংরক্ষণ করতে পারেন।",
+                  "Tap the bookmark icon while browsing the question bank or practicing to save questions here."
+                )
+              : t(
+                  "অন্য কিওয়ার্ড অথবা বিষয় ফিল্টার পরিবর্তন করে দেখুন।",
+                  "Try another search keyword or subject filter."
+                )}
           </p>
           {questions.length === 0 && (
             <Button
@@ -289,7 +299,7 @@ export default function BookmarksPage() {
               className="text-xs gap-1.5"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              Go to Question Bank
+              {t("প্রশ্ন ব্যাংকে যান", "Go to Question Bank")}
             </Button>
           )}
         </div>

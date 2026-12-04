@@ -1,13 +1,15 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import Image from "next/image";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
-import { LiveRoom, LivePlayer, Question } from "@/types";
+import { LiveRoom, LivePlayer, Question, timestampToMillis } from "@/types";
 import {
   subscribeToRoom,
   subscribeToPlayers,
   startLiveRoom,
+  joinLiveRoom,
   submitLiveAnswer,
   advanceLiveQuestion,
 } from "@/lib/services/live-room-service";
@@ -15,18 +17,14 @@ import { getQuestionsByIds } from "@/lib/services/question-service";
 import { MathText } from "@/components/ui/math-text";
 import { Button } from "@/components/ui/button";
 import {
-  Users2,
   Timer,
   Play,
   Trophy,
   Crown,
   CheckCircle2,
-  XCircle,
   Copy,
   Check,
   ArrowRight,
-  Sparkles,
-  Zap,
 } from "lucide-react";
 
 export default function LiveRoomArenaPage() {
@@ -38,13 +36,12 @@ export default function LiveRoomArenaPage() {
   const [room, setRoom] = useState<LiveRoom | null>(null);
   const [players, setPlayers] = useState<LivePlayer[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
-  const [selectedOption, setSelectedOption] = useState<string | null>(null);
-  const [hasAnsweredCurrent, setHasAnsweredCurrent] = useState(false);
+  const [answeredByIndex, setAnsweredByIndex] = useState<Record<number, string>>({});
   const [copiedCode, setCopiedCode] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(20);
   const [loading, setLoading] = useState(true);
 
-  const prevQuestionIndexRef = useRef<number>(-1);
+  const autoJoinAttemptedRef = useRef(false);
 
   // Subscribe to Live Room and Players
   useEffect(() => {
@@ -65,6 +62,28 @@ export default function LiveRoomArenaPage() {
     };
   }, [roomId]);
 
+  // Auto-enroll authenticated visitors arriving directly at a live room URL
+  useEffect(() => {
+    if (!room || !user || room.status === "finished" || autoJoinAttemptedRef.current) {
+      return;
+    }
+
+    const alreadyJoined = players.some((p) => p.uid === user.uid);
+    if (alreadyJoined) {
+      autoJoinAttemptedRef.current = true;
+      return;
+    }
+
+    autoJoinAttemptedRef.current = true;
+    joinLiveRoom(room.id, {
+      uid: user.uid,
+      displayName: profile?.name || user.displayName || "Candidate",
+      photoURL: profile?.photoURL || user.photoURL || null,
+    }).catch((err) => {
+      console.warn("Auto-join check skipped:", err);
+    });
+  }, [room, players, user, profile?.name, profile?.photoURL]);
+
   // Load questions when questionIds become available
   useEffect(() => {
     if (room && room.questionIds && room.questionIds.length > 0 && questions.length === 0) {
@@ -74,26 +93,25 @@ export default function LiveRoomArenaPage() {
     }
   }, [room, questions.length]);
 
-  // Handle question transition and synchronous countdown timer
+  // Synchronous countdown timer
   useEffect(() => {
     if (!room || room.status !== "in_progress") return;
 
-    // Reset local answer state when moving to a new question index
-    if (room.currentQuestionIndex !== prevQuestionIndexRef.current) {
-      prevQuestionIndexRef.current = room.currentQuestionIndex;
-      setSelectedOption(null);
-      setHasAnsweredCurrent(false);
-    }
-
-    const interval = setInterval(() => {
+    const updateTimer = () => {
       const now = Date.now();
-      const started = room.questionStartedAt || now;
-      const elapsed = Math.floor((now - started) / 1000);
+      const startedMs = timestampToMillis(room.questionStartedAt) || now;
+      const elapsed = Math.max(0, Math.floor((now - startedMs) / 1000));
       const remaining = Math.max(0, room.timePerQuestion - elapsed);
       setRemainingSeconds(remaining);
-    }, 500);
+    };
 
-    return () => clearInterval(interval);
+    const initialTimer = setTimeout(updateTimer, 0);
+    const interval = setInterval(updateTimer, 500);
+
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, [room]);
 
   const isHost = user?.uid === room?.hostId;
@@ -101,6 +119,9 @@ export default function LiveRoomArenaPage() {
     room && questions.length > room.currentQuestionIndex
       ? questions[room.currentQuestionIndex]
       : null;
+
+  const selectedOption = room ? answeredByIndex[room.currentQuestionIndex] ?? null : null;
+  const hasAnsweredCurrent = Boolean(selectedOption);
 
   const handleStartGame = async () => {
     if (!isHost || !room) return;
@@ -114,18 +135,17 @@ export default function LiveRoomArenaPage() {
   const handleSelectOption = async (optionId: string) => {
     if (hasAnsweredCurrent || !user || !currentQuestion || !room) return;
 
-    setSelectedOption(optionId);
-    setHasAnsweredCurrent(true);
+    const qIdx = room.currentQuestionIndex;
+    setAnsweredByIndex((prev) => ({ ...prev, [qIdx]: optionId }));
 
     const isCorrect = optionId === currentQuestion.correctOptionId;
-    // Score formula: Base 500 + up to 500 bonus for faster answers
     const speedRatio = Math.max(0.1, remainingSeconds / room.timePerQuestion);
     const pointsEarned = isCorrect ? Math.round(500 + 500 * speedRatio) : 0;
-    const timeSpent = room.timePerQuestion - remainingSeconds;
+    const timeSpent = Math.max(0, room.timePerQuestion - remainingSeconds);
 
     try {
       await submitLiveAnswer(room.id, user.uid, {
-        questionIndex: room.currentQuestionIndex,
+        questionIndex: qIdx,
         selectedOptionId: optionId,
         isCorrect,
         pointsEarned,
@@ -177,7 +197,6 @@ export default function LiveRoomArenaPage() {
     );
   }
 
-  // 1. WAITING ROOM VIEW
   if (room.status === "waiting") {
     return (
       <div className="max-w-xl mx-auto space-y-6 pb-20">
@@ -194,7 +213,6 @@ export default function LiveRoomArenaPage() {
             </p>
           </div>
 
-          {/* Large Code Badge with Copy */}
           <div className="bg-slate-50 dark:bg-slate-900/60 p-4 rounded-xl border border-slate-200 dark:border-slate-800 inline-flex flex-col items-center gap-2">
             <span className="text-xs text-slate-500 font-medium">Room Code</span>
             <div className="text-3xl sm:text-4xl font-mono font-black text-[#4F46E5] dark:text-[#818CF8] tracking-widest">
@@ -203,7 +221,7 @@ export default function LiveRoomArenaPage() {
             <button
               type="button"
               onClick={handleCopyCode}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 font-medium pt-1"
+              className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 font-medium pt-1 cursor-pointer"
             >
               {copiedCode ? (
                 <>
@@ -219,7 +237,6 @@ export default function LiveRoomArenaPage() {
             </button>
           </div>
 
-          {/* Connected Players Roster */}
           <div className="space-y-3">
             <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 font-semibold px-1">
               <span>Connected Candidates</span>
@@ -245,7 +262,6 @@ export default function LiveRoomArenaPage() {
             </div>
           </div>
 
-          {/* Action */}
           <div className="pt-2">
             {isHost ? (
               <Button
@@ -268,7 +284,6 @@ export default function LiveRoomArenaPage() {
     );
   }
 
-  // 2. FINISHED ROOM VIEW (PODIUM)
   if (room.status === "finished") {
     const sortedPlayers = [...players].sort((a, b) => b.score - a.score);
     const winner = sortedPlayers[0];
@@ -300,7 +315,6 @@ export default function LiveRoomArenaPage() {
             </div>
           )}
 
-          {/* Standings List */}
           <div className="space-y-2 text-left">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Final Standings
@@ -336,12 +350,10 @@ export default function LiveRoomArenaPage() {
     );
   }
 
-  // 3. IN PROGRESS ARENA VIEW
   const optionLetters = ["A", "B", "C", "D"];
 
   return (
     <div className="w-full space-y-4 pb-20">
-      {/* Top Arena Bar */}
       <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs flex items-center justify-between gap-4">
         <div>
           <span className="text-xs font-bold text-[#4F46E5] dark:text-[#818CF8] uppercase tracking-wider">
@@ -352,7 +364,6 @@ export default function LiveRoomArenaPage() {
           </div>
         </div>
 
-        {/* Live Synchronized Timer */}
         <div
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border font-mono font-bold text-sm tracking-wider ${
             remainingSeconds <= 5
@@ -381,7 +392,6 @@ export default function LiveRoomArenaPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Question & Options Area (2 Cols) */}
         <div className="md:col-span-2 space-y-4">
           {currentQuestion ? (
             <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-6">
@@ -391,15 +401,17 @@ export default function LiveRoomArenaPage() {
 
               {currentQuestion.imageUrl && (
                 <div className="relative max-w-sm rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
-                  <img
+                  <Image
                     src={currentQuestion.imageUrl}
-                    alt="Question"
-                    className="max-h-52 object-contain mx-auto"
+                    alt="Question diagram"
+                    width={640}
+                    height={360}
+                    unoptimized
+                    className="w-auto h-auto max-h-52 object-contain mx-auto"
                   />
                 </div>
               )}
 
-              {/* Options */}
               <div className="space-y-3">
                 {currentQuestion.options.map((opt, optIdx) => {
                   const isSelected = selectedOption === opt.id;
@@ -450,7 +462,6 @@ export default function LiveRoomArenaPage() {
           )}
         </div>
 
-        {/* Live Scoreboard Sidebar (1 Col) */}
         <div className="md:col-span-1 space-y-4">
           <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs space-y-3">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">

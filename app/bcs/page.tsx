@@ -1,7 +1,19 @@
 import React from "react";
-import { Metadata } from "next";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { BCS_BATCHES } from "@/lib/constants/bcs-batches";
+import {
+  DEFAULT_OG_IMAGE,
+  SITE_NAME,
+  SITE_URL,
+  escapeJsonLd,
+  formatCountPlusBn,
+  formatCountPlusEn,
+} from "@/lib/constants/site";
+import {
+  getCachedBatchQuestionCounts,
+  getCachedTotalVerifiedQuestionCount,
+} from "@/lib/server/public-data";
 import {
   BookOpen,
   ArrowRight,
@@ -13,65 +25,81 @@ import {
 
 export const revalidate = 86400; // 24 hours ISR caching
 
-const SITE_URL = "https://medhavi-nine.vercel.app";
+export async function generateMetadata(): Promise<Metadata> {
+  const verifiedCount = await getCachedTotalVerifiedQuestionCount("exam_bcs");
+  const countBn = formatCountPlusBn(verifiedCount);
+  const countEn = formatCountPlusEn(verifiedCount);
 
-export const metadata: Metadata = {
-  title: "১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি প্রশ্ন ও সম্পূর্ণ সমাধান ব্যাংক | মেধাবী",
-  description:
-    "১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি পরীক্ষার সকল প্রশ্নপত্র, সঠিক উত্তর ও বিস্তারিত সমাধান। অনলাইনে অনুশীলন করুন, টাইমড মডেল টেস্ট দিন অথবা অফলাইন স্টাডি শীট প্রিন্ট করুন।",
-  alternates: {
-    canonical: `${SITE_URL}/bcs`,
-  },
-  keywords: [
-    "১০ম থেকে ৫০তম বিসিএস প্রশ্ন ও সমাধান",
-    "BCS Question Bank",
-    "BCS Preliminary Question Solution",
-    "৪৬তম বিসিএস প্রশ্ন সমাধান",
-    "৪৫তম বিসিএস প্রশ্ন সমাধান",
-    "বিসিএস প্রশ্ন ব্যাংক PDF",
-    "মেধাবী",
-  ],
-  openGraph: {
-    title: "১০ম–৫০তম বিসিএস প্রিলিমিনারি প্রশ্ন ও সমাধান ব্যাংক — মেধাবী",
-    description:
-      "১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি পরীক্ষার ৫,৪২০+ প্রশ্ন ও ব্যাখ্যা সহ সম্পূর্ণ সমাধান।",
-    url: `${SITE_URL}/bcs`,
-    siteName: "মেধাবী (Medhavi)",
-    locale: "bn_BD",
-    type: "website",
-  },
-};
+  return {
+    title: "১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি প্রশ্ন ও সম্পূর্ণ সমাধান ব্যাংক",
+    description: `১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি পরীক্ষার ${countBn} প্রশ্নপত্র, সঠিক উত্তর ও বিস্তারিত সমাধান (${countEn} MCQs)। অনলাইনে অনুশীলন করুন, টাইমড মডেল টেস্ট দিন অথবা অফলাইন স্টাডি শীট প্রিন্ট করুন।`,
+    alternates: {
+      canonical: `${SITE_URL}/bcs`,
+    },
+    keywords: [
+      "১০ম থেকে ৫০তম বিসিএস প্রশ্ন ও সমাধান",
+      "BCS Question Bank",
+      "BCS Preliminary Question Solution",
+      "৪৬তম বিসিএস প্রশ্ন সমাধান",
+      "৪৫তম বিসিএস প্রশ্ন সমাধান",
+      "বিসিএস প্রশ্ন ব্যাংক PDF",
+      "মেধাবী",
+    ],
+    robots: {
+      index: true,
+      follow: true,
+    },
+    openGraph: {
+      title: `১০ম–৫০তম বিসিএস প্রিলিমিনারি প্রশ্ন ও সমাধান ব্যাংক — ${SITE_NAME}`,
+      description: `১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি পরীক্ষার ${countBn} প্রশ্ন ও ব্যাখ্যা সহ সম্পূর্ণ সমাধান।`,
+      url: `${SITE_URL}/bcs`,
+      siteName: SITE_NAME,
+      locale: "bn_BD",
+      type: "website",
+      images: [DEFAULT_OG_IMAGE],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `১০ম–৫০তম বিসিএস প্রিলিমিনারি প্রশ্ন ও সমাধান ব্যাংক — ${SITE_NAME}`,
+      description: `১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি পরীক্ষার ${countBn} ভেরিফাইড প্রশ্ন ও সমাধান।`,
+      images: [DEFAULT_OG_IMAGE],
+    },
+  };
+}
 
-const collectionSchema = {
-  "@context": "https://schema.org",
-  "@type": "CollectionPage",
-  name: "১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি প্রশ্ন ও সমাধান ব্যাংক",
-  description:
-    "১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি পরীক্ষার ৫,৪২০+ প্রশ্ন, সঠিক উত্তর ও বিস্তারিত ব্যাখ্যা।",
-  url: `${SITE_URL}/bcs`,
-  provider: {
-    "@type": "Organization",
-    name: "মেধাবী (Medhavi)",
-    url: SITE_URL,
-  },
-};
-
-export default function BcsDirectoryPage() {
+export default async function BcsDirectoryPage() {
   const activeBatches = BCS_BATCHES.filter((b) => b.id !== "");
+  const [verifiedCount, batchCounts] = await Promise.all([
+    getCachedTotalVerifiedQuestionCount("exam_bcs"),
+    getCachedBatchQuestionCounts(activeBatches.map((b) => b.id)),
+  ]);
+  const countBn = formatCountPlusBn(verifiedCount);
+
+  const collectionSchema = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: "১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি প্রশ্ন ও সমাধান ব্যাংক",
+    description: `১০ম থেকে ৫০তম বিসিএস প্রিলিমিনারি পরীক্ষার ${countBn} প্রশ্ন, সঠিক উত্তর ও বিস্তারিত ব্যাখ্যা।`,
+    url: `${SITE_URL}/bcs`,
+    provider: {
+      "@type": "Organization",
+      name: SITE_NAME,
+      url: SITE_URL,
+    },
+  };
 
   return (
     <div className="space-y-8">
-      {/* Schema.org Structured Data */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionSchema) }}
+        dangerouslySetInnerHTML={{ __html: escapeJsonLd(collectionSchema) }}
       />
 
       {/* Hero Header */}
       <div className="bg-white dark:bg-[#111827] rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-10 shadow-xs space-y-4">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/80">
           <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-          <span>১০ম–৫০তম বিসিএস মাস্টার আর্কাইভ</span>
+          <span>১০ম–৫০তম বিসিএস মাস্টার আর্কাইভ ({countBn} প্রশ্ন)</span>
         </div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
           বিসিএস প্রিলিমিনারি প্রশ্ন ব্যাংক ও পূর্ণাঙ্গ সমাধান
@@ -110,6 +138,7 @@ export default function BcsDirectoryPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
           {activeBatches.map((batch) => {
             const isSpecial = batch.labelBn.includes("বিশেষ");
+            const count = batchCounts[batch.id] ?? 0;
             return (
               <Link
                 key={batch.id}
@@ -120,11 +149,18 @@ export default function BcsDirectoryPage() {
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
                     {batch.labelEn}
                   </span>
-                  {isSpecial && (
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200/60 dark:border-amber-900/40">
-                      বিশেষ বিসিএস
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {count > 0 && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">
+                        {new Intl.NumberFormat("bn-BD").format(count)} প্রশ্ন
+                      </span>
+                    )}
+                    {isSpecial && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200/60 dark:border-amber-900/40">
+                        বিশেষ বিসিএস
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
@@ -144,6 +180,10 @@ export default function BcsDirectoryPage() {
           })}
         </div>
       </section>
+
+      <div className="sr-only">
+        <GraduationCap aria-hidden="true" />
+      </div>
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { FirestoreTimestamp } from "./common";
+
 export type UserRole = "user" | "admin";
 
 export interface UserProfile {
@@ -7,14 +9,15 @@ export interface UserProfile {
   photoURL?: string | null;
   role: UserRole;
   isActive: boolean;
+  targetExam?: string;
   totalAttempts: number;
   totalQuestionsAnswered: number;
   totalCorrect: number;
   currentStreak: number;
   longestStreak: number;
   lastPracticeDate?: string; // Format: YYYY-MM-DD
-  createdAt: any; // Firebase Timestamp or ISO date string
-  updatedAt: any;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
 }
 
 export interface UserStatsSummary {

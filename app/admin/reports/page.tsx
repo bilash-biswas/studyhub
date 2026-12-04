@@ -1,34 +1,35 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   ShieldCheck,
   ShieldAlert,
   HelpCircle,
   BookOpen,
-  FileCheck2,
   Users,
   RefreshCw,
   ArrowRight,
+  Database,
 } from "lucide-react";
-import { Exam, Subject } from "@/types";
-import { getExams } from "@/lib/services/exam-service";
+import { Subject } from "@/types";
 import { getSubjects } from "@/lib/services/subject-service";
 import {
   getQuestionStats,
   getSubjectVerificationStats,
+  rebuildQuestionStatsCounters,
 } from "@/lib/services/question-service";
 import { getMockTests } from "@/lib/services/mock-test-service";
-import { getUsers } from "@/lib/services/user-service";
+import { getTotalUserCount } from "@/lib/services/user-service";
 import { Button } from "@/components/ui/button";
 
 export default function AdminReportsPage() {
   const [loading, setLoading] = useState(true);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [totalQuestions, setTotalQuestions] = useState(0);
   const [verifiedQuestions, setVerifiedQuestions] = useState(0);
   const [unverifiedQuestions, setUnverifiedQuestions] = useState(0);
-  const [exams, setExams] = useState<Exam[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [subjectStats, setSubjectStats] = useState<
     Record<string, { total: number; verified: number; unverified: number }>
@@ -36,38 +37,58 @@ export default function AdminReportsPage() {
   const [mockTestCount, setMockTestCount] = useState(0);
   const [userCount, setUserCount] = useState(0);
 
-  const loadReports = async () => {
+  const loadReports = useCallback(async () => {
     setLoading(true);
     try {
-      const [qStats, examList, subList, mockList, userList] = await Promise.all([
+      const [qStats, subList, mockList, totalUsers] = await Promise.all([
         getQuestionStats(),
-        getExams(true),
         getSubjects(true),
-        getMockTests(),
-        getUsers(100),
+        getMockTests(undefined, true),
+        getTotalUserCount(),
       ]);
 
       setTotalQuestions(qStats.totalCount);
       setVerifiedQuestions(qStats.verifiedCount);
       setUnverifiedQuestions(qStats.unverifiedCount);
-      setExams(examList);
       setSubjects(subList);
       setMockTestCount(mockList.length);
-      setUserCount(userList.length);
+      setUserCount(totalUsers);
 
-      const subIds = subList.map((s) => s.id);
-      const stats = await getSubjectVerificationStats(subIds);
+      const bcsSubIds = subList
+        .filter((s) => s.examId === "exam_bcs")
+        .map((s) => s.id);
+      const stats = await getSubjectVerificationStats(bcsSubIds);
       setSubjectStats(stats);
     } catch (err) {
       console.error("Failed to load admin reports:", err);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadReports();
-  }, []);
+    const timer = window.setTimeout(() => {
+      void loadReports();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadReports]);
+
+  const handleRebuildCounters = async () => {
+    setRebuilding(true);
+    setStatusMessage(null);
+    try {
+      const rebuilt = await rebuildQuestionStatsCounters();
+      setStatusMessage(
+        `Counter cache synced (${rebuilt.totalVerified.toLocaleString()} verified / ${rebuilt.totalPublished.toLocaleString()} published).`
+      );
+      await loadReports();
+    } catch (err) {
+      console.error("Failed to rebuild stats counter:", err);
+      setStatusMessage("Failed to rebuild stats cache.");
+    } finally {
+      setRebuilding(false);
+    }
+  };
 
   const verificationRate =
     totalQuestions > 0
@@ -91,17 +112,35 @@ export default function AdminReportsPage() {
           </p>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={loadReports}
-          disabled={loading}
-          className="text-xs gap-1.5"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh Live Counts
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleRebuildCounters}
+            disabled={rebuilding || loading}
+            className="text-xs gap-1.5"
+          >
+            <Database className="h-3.5 w-3.5" />
+            {rebuilding ? "Syncing Counters..." : "Rebuild Counter Cache"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={loadReports}
+            disabled={loading}
+            className="text-xs gap-1.5"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh Counts
+          </Button>
+        </div>
       </div>
+
+      {statusMessage && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs">
+          {statusMessage}
+        </div>
+      )}
 
       {/* Top 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -148,7 +187,7 @@ export default function AdminReportsPage() {
           <div>
             <p className="text-xs font-medium text-slate-500">Candidates / Mock Tests</p>
             <h3 className="text-2xl font-bold mt-1 text-purple-600 dark:text-purple-400">
-              {loading ? "..." : `${userCount} / ${mockTestCount}`}
+              {loading ? "..." : `${userCount.toLocaleString()} / ${mockTestCount}`}
             </h3>
           </div>
           <div className="h-10 w-10 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center">
@@ -165,7 +204,7 @@ export default function AdminReportsPage() {
               BCS Preliminary Syllabus & Verification Breakdown (বিষয়ভিত্তিক ভেরিফিকেশন রিপোর্ট)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Click &ldquo;Review Unverified&rdquo; on any subject to jump straight into manual verification for that subject.
+              Click any subject action link to jump straight into manual verification for that BCS subject.
             </p>
           </div>
           <Link href="/admin/questions">
@@ -211,7 +250,7 @@ export default function AdminReportsPage() {
                         রিভিউ বাকি: {s.unverified.toLocaleString()}
                       </span>
                       <Link
-                        href={`/admin/questions?subjectId=${sub.id}&verified=${
+                        href={`/admin/questions?examId=exam_bcs&subjectId=${sub.id}&verified=${
                           s.unverified > 0 ? "false" : ""
                         }`}
                         className="px-2.5 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold hover:bg-indigo-100 transition-colors"

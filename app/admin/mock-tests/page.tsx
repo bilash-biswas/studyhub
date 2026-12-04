@@ -1,25 +1,17 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { MockTest, Exam } from "@/types";
+import { MockTest, Exam, getErrorMessage } from "@/types";
 import {
   getMockTests,
   createMockTest,
   updateMockTest,
-  seedSampleMockTests,
 } from "@/lib/services/mock-test-service";
 import { getExams } from "@/lib/services/exam-service";
 import { getQuestions } from "@/lib/services/question-service";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  FileCheck2,
-  PlusCircle,
-  AlertTriangle,
-  Timer,
-  AlertCircle,
-  Sparkles,
-} from "lucide-react";
+import { PlusCircle, AlertCircle } from "lucide-react";
 
 export default function AdminMockTestsPage() {
   const [mockTests, setMockTests] = useState<MockTest[]>([]);
@@ -35,23 +27,30 @@ export default function AdminMockTestsPage() {
   const [totalQuestions, setTotalQuestions] = useState(20);
   const [correctMark, setCorrectMark] = useState(1.0);
   const [wrongMark, setWrongMark] = useState(0.5);
-  const [passPercentage, setPassPercentage] = useState(50);
+  const [passPercentage] = useState(50);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchData = async () => {
+    await Promise.resolve();
     setLoading(true);
-    const [testList, examList] = await Promise.all([
-      getMockTests(),
-      getExams(true),
-    ]);
-    setMockTests(testList);
-    setExams(examList);
-    setLoading(false);
+    try {
+      const [testList, examList] = await Promise.all([
+        getMockTests(undefined, true),
+        getExams(true),
+      ]);
+      setMockTests(testList);
+      setExams(examList);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    fetchData();
+    const timer = window.setTimeout(() => {
+      void fetchData();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const examMap = new Map(exams.map((e) => [e.id, e.name]));
@@ -69,6 +68,7 @@ export default function AdminMockTestsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetTotal = Math.max(1, Number(totalQuestions) || 20);
     if (!title.trim() || !examId) {
       setErrorMsg("Title and Target Exam Track are required.");
       return;
@@ -77,19 +77,33 @@ export default function AdminMockTestsPage() {
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      // Pick random published verified questions for this exam
-      const qRes = await getQuestions({ examId, status: "published", adminVerified: true }, totalQuestions);
+      const qRes = await getQuestions(
+        { examId, status: "published", adminVerified: true },
+        targetTotal
+      );
       const questionIds = qRes.questions.map((q) => q.id);
+
+      if (questionIds.length === 0) {
+        setErrorMsg("No verified published questions found for this exam track.");
+        return;
+      }
+
+      if (questionIds.length < targetTotal) {
+        setErrorMsg(
+          `Only ${questionIds.length} verified questions found for this exam, fewer than requested ${targetTotal}. Adjust Total Questions or verify more questions first.`
+        );
+        return;
+      }
 
       await createMockTest({
         examId,
         title: title.trim(),
         description: description.trim(),
-        durationMinutes: Number(durationMinutes) || 30,
-        totalQuestions: Number(totalQuestions) || 20,
+        durationMinutes: Math.max(1, Number(durationMinutes) || 30),
+        totalQuestions: questionIds.length,
         questionIds,
         correctMark: Number(correctMark) || 1.0,
-        wrongMark: Number(wrongMark) || 0,
+        wrongMark: Math.max(0, Number(wrongMark) || 0),
         passPercentage: Number(passPercentage) || 50,
         isPublished: true,
       });
@@ -98,8 +112,8 @@ export default function AdminMockTestsPage() {
       setTitle("");
       setDescription("");
       await fetchData();
-    } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to create mock test.");
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, "Failed to create mock test."));
     } finally {
       setIsSubmitting(false);
     }

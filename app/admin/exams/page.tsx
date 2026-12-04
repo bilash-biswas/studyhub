@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Exam } from "@/types";
+import { Exam, getErrorMessage } from "@/types";
+import { examSchema } from "@/lib/validations/catalogs";
 import {
   getExams,
   createExam,
@@ -10,11 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  FolderTree,
   PlusCircle,
-  CheckCircle2,
-  XCircle,
-  Sparkles,
   AlertCircle,
 } from "lucide-react";
 
@@ -32,6 +29,7 @@ export default function AdminExamsPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchExamsList = async () => {
+    await Promise.resolve();
     setLoading(true);
     const list = await getExams(true);
     setExams(list);
@@ -39,7 +37,10 @@ export default function AdminExamsPage() {
   };
 
   useEffect(() => {
-    fetchExamsList();
+    const timer = window.setTimeout(() => {
+      void fetchExamsList();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const handleToggleStatus = async (exam: Exam) => {
@@ -55,29 +56,31 @@ export default function AdminExamsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !slug.trim()) {
-      setErrorMsg("Exam Name and Slug are required.");
+    const parsed = examSchema.safeParse({
+      name: name.trim(),
+      slug: slug.trim().toLowerCase(),
+      description: description.trim() || undefined,
+      order: Number(order) || 0,
+      isActive: true,
+    });
+
+    if (!parsed.success) {
+      setErrorMsg(parsed.error.issues[0]?.message || "Invalid exam fields.");
       return;
     }
 
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      await createExam({
-        name: name.trim(),
-        slug: slug.trim().toLowerCase(),
-        description: description.trim(),
-        order: Number(order) || 1,
-        isActive: true,
-      });
+      await createExam(parsed.data);
 
       setShowAddModal(false);
       setName("");
       setSlug("");
       setDescription("");
       await fetchExamsList();
-    } catch (err: any) {
-      setErrorMsg(err?.message || "Failed to create exam track.");
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, "Failed to create exam track."));
     } finally {
       setIsSubmitting(false);
     }

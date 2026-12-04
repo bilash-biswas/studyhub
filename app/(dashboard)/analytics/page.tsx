@@ -9,15 +9,13 @@ import {
   getUserAggregatedAnalytics,
   UserAnalyticsOverview,
 } from "@/lib/services/analytics-service";
-import { formatTimer } from "@/lib/calculations/timer";
-import { ClassifiedArea } from "@/lib/calculations/weakness";
 import { AnalyticsSkeleton } from "@/components/ui/skeletons";
 import { Button } from "@/components/ui/button";
+import { createSessionId } from "@/lib/utils";
 import {
   BarChart3,
   Target,
   Clock,
-  CheckCircle2,
   AlertTriangle,
   Sparkles,
   TrendingUp,
@@ -33,32 +31,46 @@ export default function AnalyticsPage() {
 
   const [analytics, setAnalytics] = useState<UserAnalyticsOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadAnalytics = async () => {
+    if (!user) return;
+    await Promise.resolve();
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const subjects = await getSubjects();
+      const subMap: Record<string, string> = {};
+      subjects.forEach((s) => {
+        subMap[s.id] = s.name;
+      });
+
+      const data = await getUserAggregatedAnalytics(user.uid, subMap);
+      setAnalytics(data);
+    } catch (err) {
+      console.error("Failed to load analytics:", err);
+      setErrorMsg(
+        t(
+          "অ্যানালিটিক্স তথ্য লোড করা যায়নি। আবার চেষ্টা করুন।",
+          "Failed to load analytics data. Please try again."
+        )
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function loadAnalytics() {
-      if (!user) return;
-      setLoading(true);
-      try {
-        const subjects = await getSubjects();
-        const subMap: Record<string, string> = {};
-        subjects.forEach((s) => {
-          subMap[s.id] = s.name;
-        });
-
-        const data = await getUserAggregatedAnalytics(user.uid, subMap);
-        setAnalytics(data);
-      } catch (err) {
-        console.error("Failed to load analytics:", err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    loadAnalytics();
+    if (!user) return;
+    const timer = window.setTimeout(() => {
+      void loadAnalytics();
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   const handleDrillSubject = (subjectId: string) => {
-    const newSessionId = `drill_${Date.now()}`;
+    const newSessionId = createSessionId("drill_sub");
     const config = {
       subjectId,
       count: 10,
@@ -73,9 +85,25 @@ export default function AnalyticsPage() {
   };
 
   const handleDrillTag = (tag: string) => {
-    const cleanTag = tag.replace(/^#/, "");
-    // Navigate to practice setup with tag filter or direct session
-    router.push(`/practice`);
+    const cleanTag = tag.replace(/^#/, "").trim();
+    if (!cleanTag) {
+      router.push("/practice");
+      return;
+    }
+
+    const newSessionId = createSessionId("drill_tag");
+    const config = {
+      tag: cleanTag,
+      batchTag: cleanTag,
+      count: 10,
+      difficulty: "all",
+      feedbackMode: "instant",
+    };
+
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem(`session_${newSessionId}`, JSON.stringify(config));
+    }
+    router.push(`/practice/${newSessionId}`);
   };
 
   if (loading) {
@@ -85,7 +113,6 @@ export default function AnalyticsPage() {
   const {
     totalAttempts = 0,
     totalAnswered = 0,
-    totalCorrect = 0,
     overallAccuracy = 0,
     totalStudyTimeSeconds = 0,
     rankedSubjects = [],
@@ -129,9 +156,17 @@ export default function AnalyticsPage() {
         </Button>
       </div>
 
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+          <span>{errorMsg}</span>
+          <Button size="sm" variant="outline" onClick={loadAnalytics} className="text-xs">
+            {t("পুনরায় চেষ্টা করুন", "Retry")}
+          </Button>
+        </div>
+      )}
+
       {/* 4 Core Metric Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {/* Total Answered */}
         <div className="bg-white dark:bg-[#111827] p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5">
           <div className="h-10 w-10 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-[#818CF8] flex items-center justify-center shrink-0">
             <Target className="h-5 w-5" />
@@ -144,7 +179,6 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        {/* Overall Accuracy */}
         <div className="bg-white dark:bg-[#111827] p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5">
           <div className="h-10 w-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
             <TrendingUp className="h-5 w-5" />
@@ -157,7 +191,6 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        {/* Total Study Time */}
         <div className="bg-white dark:bg-[#111827] p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5">
           <div className="h-10 w-10 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
             <Clock className="h-5 w-5" />
@@ -170,7 +203,6 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        {/* Total Sessions */}
         <div className="bg-white dark:bg-[#111827] p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5">
           <div className="h-10 w-10 rounded-lg bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
             <Award className="h-5 w-5" />
@@ -193,10 +225,13 @@ export default function AnalyticsPage() {
             </div>
             <div>
               <h2 className="text-sm font-bold text-amber-900 dark:text-amber-200">
-                Weak Area Alerts (দুর্বল অধ্যায় ও টপিক)
+                {t("দুর্বল অধ্যায় ও টপিক সতর্কতা", "Weak Area Alerts")}
               </h2>
               <p className="text-xs text-amber-700 dark:text-amber-400">
-                Rule-based diagnostic detected lower accuracy rates in the following subjects/tags:
+                {t(
+                  "নিম্নোক্ত বিষয় ও টপিকে আপনার সঠিকতার হার তুলনামূলক কম—নিয়মিত অনুশীলন করুন:",
+                  "Rule-based diagnostic detected lower accuracy rates in the following subjects or topics:"
+                )}
               </p>
             </div>
           </div>
@@ -212,21 +247,23 @@ export default function AnalyticsPage() {
                     {area.name}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Accuracy: <span className="font-semibold text-red-600">{area.accuracy}%</span> ({area.correct}/{area.attempts})
+                    {t("সঠিকতা:", "Accuracy:")}{" "}
+                    <span className="font-semibold text-red-600">{n(area.accuracy)}%</span> (
+                    {n(area.correct)}/{n(area.attempts)})
                   </div>
                 </div>
 
                 <Button
                   size="sm"
                   onClick={() =>
-                    area.id.startsWith("#")
+                    area.name.startsWith("#")
                       ? handleDrillTag(area.id)
                       : handleDrillSubject(area.id)
                   }
                   className="bg-amber-600 hover:bg-amber-700 text-white text-[11px] h-7 px-2.5 gap-1"
                 >
                   <Zap className="h-3 w-3" />
-                  Drill
+                  {t("অনুশীলন", "Drill")}
                 </Button>
               </div>
             ))}
@@ -238,16 +275,22 @@ export default function AnalyticsPage() {
       <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
         <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-            Subject Mastery Breakdown (বিষয়ভিত্তিক দক্ষতা)
+            {t("বিষয়ভিত্তিক দক্ষতা বিশ্লেষণ", "Subject Mastery Breakdown")}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Track your strengths and identify subjects that require further practice.
+            {t(
+              "প্রতিটি বিষয়ে আপনার প্রস্তুতির অগ্রগতি এবং উন্নতির ক্ষেত্র পর্যালোচনা করুন।",
+              "Track your strengths and identify subjects that require further practice."
+            )}
           </p>
         </div>
 
         {rankedSubjects.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
-            No subject practice data available yet. Start a practice session to see performance graphs.
+            {t(
+              "এখনো কোনো বিষয়ভিত্তিক অনুশীলনের তথ্য নেই। গ্রাফ দেখতে একটি অনুশীলন শুরু করুন।",
+              "No subject practice data available yet. Start a practice session to see performance breakdown."
+            )}
           </div>
         ) : (
           <div className="space-y-3.5">
@@ -270,7 +313,7 @@ export default function AnalyticsPage() {
                   key={sub.id}
                   className="p-3.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 space-y-2"
                 >
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between text-xs gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-slate-900 dark:text-slate-100">
                         {sub.name}
@@ -282,7 +325,7 @@ export default function AnalyticsPage() {
 
                     <div className="flex items-center gap-3">
                       <span className="text-slate-500">
-                        {sub.correct}/{sub.attempts} ({sub.accuracy}%)
+                        {n(sub.correct)}/{n(sub.attempts)} ({n(sub.accuracy)}%)
                       </span>
 
                       <Button
@@ -291,13 +334,12 @@ export default function AnalyticsPage() {
                         onClick={() => handleDrillSubject(sub.id)}
                         className="text-xs h-6 px-1.5 text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 gap-1"
                       >
-                        Practice
+                        {t("অনুশীলন", "Practice")}
                         <ArrowRight className="h-3 w-3" />
                       </Button>
                     </div>
                   </div>
 
-                  {/* Visual Progress Bar */}
                   <div className="h-2 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className={`h-full ${tierColor} transition-all duration-500`}
@@ -316,18 +358,23 @@ export default function AnalyticsPage() {
         <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              Topic & Tag Analytics
+              {t("টপিক ও ট্যাগভিত্তিক অ্যানালিটিক্স", "Topic & Tag Analytics")}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Granular topic-level breakdown from your practice answers.
+              {t(
+                "ট্যাগে ক্লিক করে সরাসরি ওই টপিক বা বিসিএস ব্যাচের উপর অনুশীলন শুরু করুন।",
+                "Click any tag to drill targeted questions on that topic or batch."
+              )}
             </p>
           </div>
 
           <div className="flex flex-wrap gap-2">
             {rankedTags.map((tag) => (
-              <div
+              <button
                 key={tag.id}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-xs flex items-center gap-2"
+                type="button"
+                onClick={() => handleDrillTag(tag.id)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] hover:border-indigo-400 dark:hover:border-indigo-600 text-xs flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <span className="font-medium text-slate-800 dark:text-slate-200">
                   {tag.name}
@@ -341,9 +388,9 @@ export default function AnalyticsPage() {
                       : "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
                   }`}
                 >
-                  {tag.accuracy}%
+                  {n(tag.accuracy)}%
                 </span>
-              </div>
+              </button>
             ))}
           </div>
         </div>

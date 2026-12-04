@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Attempt, Question, Exam, Subject } from "@/types";
+import { Attempt, Question, Exam, Subject, getErrorMessage } from "@/types";
 import { getAttemptById } from "@/lib/services/attempt-service";
 import { getQuestionsByIds } from "@/lib/services/question-service";
 import { getExamById } from "@/lib/services/exam-service";
@@ -25,7 +25,6 @@ import {
   CheckCircle2,
   XCircle,
   HelpCircle,
-  Layers,
 } from "lucide-react";
 
 export default function AttemptResultsPage() {
@@ -82,9 +81,9 @@ export default function AttemptResultsPage() {
           const bms = await getUserBookmarkIds(user.uid);
           setBookmarkedIds(new Set(bms));
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("Error loading attempt results:", err);
-        setErrorMsg(err?.message || "Failed to load results.");
+        setErrorMsg(getErrorMessage(err, "Failed to load results."));
       } finally {
         setLoading(false);
       }

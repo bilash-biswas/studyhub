@@ -38,3 +38,10 @@ export function formatDuration(seconds: number): string {
   }
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 }
+
+/**
+ * Generates a unique client session ID for practice/review drills.
+ */
+export function createSessionId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}

@@ -8,7 +8,7 @@ import { Question, DailyChallenge, AttemptAnswer } from "@/types";
 import { useAuth } from "@/hooks/useAuth";
 import {
   getTodayDailyChallenge,
-  hasUserCompletedDailyToday,
+  getUserTodayDailyCompletion,
 } from "@/lib/services/daily-challenge-service";
 import { recordAttempt } from "@/lib/services/attempt-service";
 import { getEffectiveUserStreak, getFormattedDate } from "@/lib/calculations/streak";
@@ -39,9 +39,18 @@ function toBnDigits(num: number | string): string {
 
 function getTimeUntilMidnight(): { hours: number; minutes: number; seconds: number } {
   const now = new Date();
-  const midnight = new Date(now);
-  midnight.setHours(24, 0, 0, 0);
-  const diff = Math.max(0, midnight.getTime() - now.getTime());
+  // Next midnight in Asia/Dhaka (UTC+6)
+  const bstNowMs = now.getTime() + 6 * 60 * 60 * 1000;
+  const bstDate = new Date(bstNowMs);
+  const bstNextMidnightMs = Date.UTC(
+    bstDate.getUTCFullYear(),
+    bstDate.getUTCMonth(),
+    bstDate.getUTCDate() + 1,
+    0,
+    0,
+    0
+  );
+  const diff = Math.max(0, bstNextMidnightMs - bstNowMs);
 
   const hours = Math.floor(diff / (1000 * 60 * 60));
   const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
@@ -50,10 +59,10 @@ function getTimeUntilMidnight(): { hours: number; minutes: number; seconds: numb
   return { hours, minutes, seconds };
 }
 
-interface GuestResult {
+interface DailyResultSummary {
   score: number;
   total: number;
-  durationSeconds: number;
+  durationSeconds?: number;
   date: string;
 }
 
@@ -66,18 +75,27 @@ export default function DailyChallengePage() {
   const [challenge, setChallenge] = useState<DailyChallenge | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [alreadyCompleted, setAlreadyCompleted] = useState<boolean>(false);
-  const [guestResult, setGuestResult] = useState<GuestResult | null>(null);
+  const [completionResult, setCompletionResult] = useState<DailyResultSummary | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [countdown, setCountdown] = useState(getTimeUntilMidnight());
+  const [countdown, setCountdown] = useState<{ hours: number; minutes: number; seconds: number }>({
+    hours: 0,
+    minutes: 0,
+    seconds: 0,
+  });
 
-  // Countdown timer to midnight
   useEffect(() => {
+    const immediate = setTimeout(() => {
+      setCountdown(getTimeUntilMidnight());
+    }, 0);
     const timer = setInterval(() => {
       setCountdown(getTimeUntilMidnight());
     }, 1000);
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(immediate);
+      clearInterval(timer);
+    };
   }, []);
 
   const triggerCelebration = useCallback(() => {
@@ -100,15 +118,24 @@ export default function DailyChallengePage() {
 
       try {
         if (user) {
-          const isDone = await hasUserCompletedDailyToday(user.uid, today);
-          setAlreadyCompleted(isDone);
+          const summary = await getUserTodayDailyCompletion(user.uid, today);
+          setAlreadyCompleted(summary.completed);
+          if (summary.completed) {
+            setCompletionResult({
+              score: summary.score,
+              total: summary.totalQuestions,
+              durationSeconds: summary.durationSeconds,
+              date: today,
+            });
+          } else {
+            setCompletionResult(null);
+          }
         } else {
-          // Check local storage for guest attempt today
           const cached = localStorage.getItem(`medhavi_daily_guest_${today}`);
           if (cached) {
             try {
-              const parsed = JSON.parse(cached);
-              setGuestResult(parsed);
+              const parsed = JSON.parse(cached) as DailyResultSummary;
+              setCompletionResult(parsed);
               setAlreadyCompleted(true);
             } catch {
               // Ignore corrupt local storage
@@ -119,9 +146,10 @@ export default function DailyChallengePage() {
         const { challenge: c, questions: qs } = await getTodayDailyChallenge(today);
         setChallenge(c);
         setQuestions(qs);
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("Failed to load daily challenge:", err);
-        setErrorMsg(err?.message || "Error loading daily challenge.");
+        const msg = err instanceof Error ? err.message : "Error loading daily challenge.";
+        setErrorMsg(msg);
       } finally {
         setLoading(false);
       }
@@ -136,10 +164,8 @@ export default function DailyChallengePage() {
     const correctCount = answers.filter((a) => a.isCorrect).length;
     const totalCount = answers.length;
 
-    // Trigger celebratory confetti
     triggerCelebration();
 
-    // Logged in user: record to Firestore and navigate to results or completed view
     if (user) {
       try {
         const attemptId = await recordAttempt({
@@ -147,6 +173,7 @@ export default function DailyChallengePage() {
           displayName: profile?.name || user.displayName || "Candidate",
           photoURL: profile?.photoURL || user.photoURL || null,
           mockTestId: `daily_${challenge.date}`,
+          dailyDate: challenge.date,
           mode: "daily",
           answers,
           durationSeconds,
@@ -158,17 +185,16 @@ export default function DailyChallengePage() {
         router.push(`/results/${attemptId}`);
       } catch (err) {
         console.error("Failed to save daily attempt:", err);
-        alert("Error saving daily challenge results.");
+        setErrorMsg("ফলাফল সংরক্ষণে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।");
       }
     } else {
-      // Guest mode: Save result locally and display high-conversion result modal
-      const res: GuestResult = {
+      const res: DailyResultSummary = {
         score: correctCount,
         total: totalCount,
         durationSeconds,
         date: challenge.date,
       };
-      setGuestResult(res);
+      setCompletionResult(res);
       setAlreadyCompleted(true);
       try {
         localStorage.setItem(`medhavi_daily_guest_${today}`, JSON.stringify(res));
@@ -178,11 +204,11 @@ export default function DailyChallengePage() {
     }
   };
 
-  // Generate Wordle-style share text
+  // Generate Wordle-style share text using actual recorded score
   const shareText = useMemo(() => {
-    const scoreVal = guestResult ? guestResult.score : 5;
-    const totalVal = guestResult ? guestResult.total : 5;
-    const durationVal = guestResult ? guestResult.durationSeconds : undefined;
+    const scoreVal = completionResult ? completionResult.score : 0;
+    const totalVal = completionResult ? completionResult.total : 5;
+    const durationVal = completionResult?.durationSeconds;
     const streakCount = user ? effectiveStreak : 1;
 
     const mins = durationVal ? Math.floor(durationVal / 60) : 0;
@@ -193,7 +219,7 @@ export default function DailyChallengePage() {
         : `${toBnDigits(secs)} সেকেন্ড`
       : "";
 
-    const pct = totalVal > 0 ? Math.round((scoreVal / totalVal) * 100) : 100;
+    const pct = totalVal > 0 ? Math.round((scoreVal / totalVal) * 100) : 0;
 
     return `🧠 মেধাবী ডেইলি ব্রেন টিজার (${today})
 🎯 স্কোর: ${toBnDigits(scoreVal)}/${toBnDigits(totalVal)} (${toBnDigits(pct)}% নির্ভুলতা)${timeStr ? `\n⚡ সময়: ${timeStr}` : ""}${
@@ -202,7 +228,7 @@ export default function DailyChallengePage() {
 
 আপনি কি আমার স্কোর ভাঙতে পারবেন? আজই খেলুন:
 👉 https://medhavi-nine.vercel.app/daily`;
-  }, [guestResult, user, effectiveStreak, today]);
+  }, [completionResult, user, effectiveStreak, today]);
 
   const handleCopyShare = async () => {
     try {
@@ -259,8 +285,8 @@ export default function DailyChallengePage() {
               {user ? `${toBnDigits(effectiveStreak)} দিনের স্ট্রিক সুরক্ষিত!` : "আজকের চ্যালেঞ্জ সম্পন্ন!"}
             </span>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
-              {guestResult
-                ? `আপনি ৫টিতে ${toBnDigits(guestResult.score)}টি সঠিক উত্তর দিয়েছেন!`
+              {completionResult
+                ? `আপনি ${toBnDigits(completionResult.total)}টিতে ${toBnDigits(completionResult.score)}টি সঠিক উত্তর দিয়েছেন!`
                 : "আজকের ডেইলি চ্যালেঞ্জ সম্পন্ন!"}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">

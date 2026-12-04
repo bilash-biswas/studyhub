@@ -27,13 +27,22 @@ export interface ActiveStreakEvaluation {
 }
 
 /**
- * Helper to get today's date formatted as YYYY-MM-DD in local time
+ * Returns canonical YYYY-MM-DD date string in Bangladesh Standard Time (Asia/Dhaka, UTC+6)
+ * so SSR and client-side streak/daily challenge cutoffs never diverge around UTC midnight.
+ */
+export function getBangladeshDateKey(date: Date = new Date()): string {
+  const bstDate = new Date(date.getTime() + 6 * 60 * 60 * 1000);
+  const year = bstDate.getUTCFullYear();
+  const month = String(bstDate.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(bstDate.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Helper to get today's canonical Bangladesh date formatted as YYYY-MM-DD.
  */
 export function getFormattedDate(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return getBangladeshDateKey(date);
 }
 
 /**
@@ -76,7 +85,6 @@ export function evaluateActiveStreak({
 
   const diffDays = Math.round((todayTime - lastTime) / (1000 * 60 * 60 * 24));
 
-  // Practiced today (or future timezone edge case <= 0)
   if (diffDays <= 0) {
     const active = Math.max(1, storedStreak);
     return {
@@ -88,7 +96,6 @@ export function evaluateActiveStreak({
     };
   }
 
-  // Practiced yesterday: streak is still alive today, but user must practice before midnight
   if (diffDays === 1) {
     if (storedStreak <= 0) {
       return {
@@ -108,7 +115,6 @@ export function evaluateActiveStreak({
     };
   }
 
-  // diffDays >= 2: User missed at least 1 full calendar day -> Streak is broken and becomes 0!
   return {
     effectiveStreak: 0,
     storedStreak,
@@ -138,11 +144,6 @@ export function getEffectiveUserStreak(
 
 /**
  * Calculates updated user streak when a user completes a practice/exam session today.
- * Rule:
- * - If practiced today already: streak unchanged (at least 1).
- * - If last practice was yesterday (diffDays === 1): increment effective streak by 1.
- * - If last practice was 2+ days ago (diffDays >= 2, so streak dropped to 0) or never: start streak at 1.
- * - Updates longestStreak = Math.max(longestStreak, updatedCurrentStreak).
  */
 export function calculateNextStreak({
   currentStreak,
@@ -160,7 +161,6 @@ export function calculateNextStreak({
     };
   }
 
-  // Already practiced today
   if (lastPracticeDate === todayDate) {
     const activeStreak = Math.max(1, currentStreak);
     return {
@@ -171,17 +171,14 @@ export function calculateNextStreak({
     };
   }
 
-  // Parse dates as UTC to avoid timezone shift inconsistencies
   const lastTime = new Date(`${lastPracticeDate}T00:00:00Z`).getTime();
   const todayTime = new Date(`${todayDate}T00:00:00Z`).getTime();
   const diffDays = Math.round((todayTime - lastTime) / (1000 * 60 * 60 * 24));
 
   let updatedStreak: number;
   if (diffDays === 1) {
-    // Consecutive day practice
     updatedStreak = Math.max(0, currentStreak) + 1;
   } else {
-    // Gap of 2 or more days: streak had dropped to 0, so today's practice starts a fresh 1-day streak
     updatedStreak = 1;
   }
 

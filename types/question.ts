@@ -1,3 +1,5 @@
+import { FirestoreTimestamp } from "./common";
+
 export type QuestionDifficulty = "easy" | "medium" | "hard";
 export type QuestionStatus = "draft" | "published" | "archived";
 
@@ -23,6 +25,6 @@ export interface Question {
   adminVerified?: boolean; // Quality audited & verified by admin panel
   createdBy: string;
   updatedBy: string;
-  createdAt: any;
-  updatedAt: any;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
 }

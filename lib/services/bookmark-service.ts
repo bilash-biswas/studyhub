@@ -1,11 +1,26 @@
 import {
   getDoc,
   getDocs,
+  getCountFromServer,
   setDoc,
+  updateDoc,
   deleteDoc,
   serverTimestamp,
 } from "firebase/firestore";
 import { userBookmarkDoc, userBookmarksCol } from "@/lib/firebase/firestore";
+
+/**
+ * Returns total bookmark count using 1 Firestore aggregation read.
+ */
+export async function getUserBookmarkCount(userId: string): Promise<number> {
+  try {
+    const snap = await getCountFromServer(userBookmarksCol(userId));
+    return snap.data().count;
+  } catch {
+    const ids = await getUserBookmarkIds(userId);
+    return ids.length;
+  }
+}
 
 /**
  * Toggles a bookmark for a specific user and question.
@@ -38,7 +53,8 @@ export async function toggleBookmark(
 }
 
 /**
- * Saves or updates user's selected answer on a bookmarked question
+ * Updates user's selected answer ONLY if the question is already bookmarked.
+ * Never creates unintended "ghost bookmarks".
  */
 export async function saveBookmarkAnswer(
   userId: string,
@@ -47,15 +63,13 @@ export async function saveBookmarkAnswer(
 ): Promise<void> {
   try {
     const docRef = userBookmarkDoc(userId, questionId);
-    await setDoc(
-      docRef,
-      {
-        questionId,
-        selectedOptionId,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+
+    await updateDoc(docRef, {
+      selectedOptionId,
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     console.error("Error saving bookmark answer:", error);
   }
@@ -110,4 +124,3 @@ export async function getUserBookmarksMap(
     return {};
   }
 }
-

@@ -22,7 +22,7 @@ function normalizeMathInput(raw: string): string {
   if (!raw) return "";
   let s = raw;
 
-  // 0. Auto-heal literal \n into real newlines (while safely protecting LaTeX commands like \neq, \nabla, \nu, \notin)
+  // 0. Auto-heal literal \n into real newlines (while protecting LaTeX commands like \neq, \nabla, \nu, \notin)
   s = s.replace(/\\n(?![a-zA-Z])/g, "\n");
 
   // 0.1 Auto-heal double-escaped LaTeX commands (\\frac -> \frac, \\implies -> \implies, etc.)
@@ -30,10 +30,15 @@ function normalizeMathInput(raw: string): string {
 
   // 1. Repair false English macros (e.g. \sin{gular} -> singular, \sec{ond} -> second)
   s = s.replace(/\\(sin|sec|tan|cos|log)\{([a-z]{2,})\}/g, "$1$2");
-  s = s.replace(/\$?\\frac\{a\}\{an-?\}\$?/gi, (m) => (m.includes("-") ? "a/an-" : "a/an"));
+  s = s.replace(/\$?\\frac\{a\}\{an-?\}\$?/gi, (m) =>
+    m.includes("-") ? "a/an-" : "a/an"
+  );
 
   // 2. Fix \frac{\sqrt{A}{B}} -> \sqrt{\frac{A}{B}}
-  s = s.replace(/\\frac\{\\sqrt\{([^{}]+)\}\{([^{}]+)\}\}/g, "\\sqrt{\\frac{$1}{$2}}");
+  s = s.replace(
+    /\\frac\{\\sqrt\{([^{}]+)\}\{([^{}]+)\}\}/g,
+    "\\sqrt{\\frac{$1}{$2}}"
+  );
 
   // 3. Convert ^\circ and \circ to clean Unicode degree symbol °
   s = s.replace(/\^\s*\\circ\s*([CFN])/g, "°$1");
@@ -58,12 +63,17 @@ function normalizeMathInput(raw: string): string {
  * (e.g., \frac{3}{2}, \sqrt{x}, \le, x^2) into text and inline-math segments.
  */
 function splitUnwrappedLatex(text: string): TextSegment[] {
-  if (!/(\\(?:frac|sqrt|le|ge|ne|pm|angle|log|sin|cos|tan|sec|cup|cap|cdot|times)|[a-zA-Z0-9)]+\^[0-9a-zA-Z+\-]+)/.test(text)) {
+  if (
+    !/(\\(?:frac|sqrt|le|ge|ne|pm|angle|log|sin|cos|tan|sec|cup|cap|cdot|times)|[a-zA-Z0-9)]+\^[0-9a-zA-Z+\-]+)/.test(
+      text
+    )
+  ) {
     return [{ type: "text", content: text }];
   }
 
   const result: TextSegment[] = [];
-  const tokenRegex = /(\([ \t]*\\frac\{[^{}]*\}\{[^{}]*\}[ \t]*\)(?:\^(?:\{[^{}]*\}|[0-9a-zA-Z+\-]+))?|\\(?:frac|sqrt)(?:\[[^\]]*\])?\{[^{}]*\}(?:\{[^{}]*\})?|\\(?:le|ge|ne|pm|times|div|cdot|cup|cap)|\\angle\s*[A-Za-z]+|\\log(?:_\{[^{}]*\}|_[a-zA-Z0-9]+)?(?:\{[^{}]*\})?|[a-zA-Z0-9)]+\^(?:\{[^{}]*\}|[0-9a-zA-Z+\-]+))/g;
+  const tokenRegex =
+    /(\([ \t]*\\frac\{[^{}]*\}\{[^{}]*\}[ \t]*\)(?:\^(?:\{[^{}]*\}|[0-9a-zA-Z+\-]+))?|\\(?:frac|sqrt)(?:\[[^\]]*\])?\{[^{}]*\}(?:\{[^{}]*\})?|\\(?:le|ge|ne|pm|times|div|cdot|cup|cap)|\\angle\s*[A-Za-z]+|\\log(?:_\{[^{}]*\}|_[a-zA-Z0-9]+)?(?:\{[^{}]*\})?|[a-zA-Z0-9)]+\^(?:\{[^{}]*\}|[0-9a-zA-Z+\-]+))/g;
 
   let lastIdx = 0;
   let m: RegExpExecArray | null;
@@ -82,25 +92,21 @@ function splitUnwrappedLatex(text: string): TextSegment[] {
 
 /**
  * Parses mixed text, Bengali Unicode, and LaTeX math formulas.
- * Supports:
- * - Block math: `$$...$$` or `\[...\]`
- * - Inline math: `$...$` or `\(...\)`
- * - Unwrapped LaTeX commands: `\frac{a}{b}`, `\sqrt{x}`, `\le`, `x^2`, etc.
- * - Plain text and Bengali Unicode: preserving all characters intact.
+ * Guards against stray single-$ currency markers and unmatched delimiters.
  */
-function parseMixedContent(rawInput: string): TextSegment[] {
+export function parseMixedContent(rawInput: string): TextSegment[] {
   if (!rawInput) return [];
   const input = normalizeMathInput(rawInput);
 
   const segments: TextSegment[] = [];
-  // Regex to match block math ($$...$$ or \[...\]) and inline math ($...$ or \(...\))
-  const regex = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\$(?!\$)[\s\S]*?\$|\\\([\s\S]*?\\\))/g;
+  // Require non-whitespace immediately inside `$...$` (single-line) so currency markers like "$50 and $20" do not swallow prose
+  const regex =
+    /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\$(?!\$|\s)(?:\\.|[^$\n])*?(?<!\s)\$|\\\([\s\S]*?\\\))/g;
 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = regex.exec(input)) !== null) {
-    // Push preceding plain text (with fallback check for unwrapped LaTeX)
     if (match.index > lastIndex) {
       segments.push(...splitUnwrappedLatex(input.slice(lastIndex, match.index)));
     }
@@ -132,7 +138,6 @@ function parseMixedContent(rawInput: string): TextSegment[] {
     lastIndex = regex.lastIndex;
   }
 
-  // Push remaining plain text (with fallback check for unwrapped LaTeX)
   if (lastIndex < input.length) {
     segments.push(...splitUnwrappedLatex(input.slice(lastIndex)));
   }
@@ -140,10 +145,15 @@ function parseMixedContent(rawInput: string): TextSegment[] {
   return segments;
 }
 
-export function MathText({ text, className, as: Component = "span" }: MathTextProps) {
-  const segments = useMemo(() => parseMixedContent(text), [text]);
+export function MathText({
+  text,
+  className,
+  as: Component = "span",
+}: MathTextProps) {
+  const safeText = typeof text === "string" ? text : "";
+  const segments = useMemo(() => parseMixedContent(safeText), [safeText]);
 
-  if (!text) return null;
+  if (!safeText) return null;
 
   const combinedClassName = className
     ? `whitespace-pre-wrap ${className}`
@@ -163,19 +173,26 @@ export function MathText({ text, className, as: Component = "span" }: MathTextPr
             displayMode: isBlock,
             throwOnError: false,
             strict: false,
+            trust: false,
           });
 
           return (
             <span
               key={index}
-              className={isBlock ? "block my-2 text-center overflow-x-auto" : "inline-block px-0.5 align-middle"}
+              className={
+                isBlock
+                  ? "block my-2 text-center overflow-x-auto"
+                  : "inline-block px-0.5 align-middle"
+              }
               dangerouslySetInnerHTML={{ __html: html }}
             />
           );
         } catch {
-          // Fallback if KaTeX syntax fails
           return (
-            <code key={index} className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded text-xs font-mono">
+            <code
+              key={index}
+              className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded text-xs font-mono"
+            >
               {segment.content}
             </code>
           );

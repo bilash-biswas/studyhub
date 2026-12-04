@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   HelpCircle,
@@ -12,7 +12,9 @@ import {
   PlusCircle,
   Sparkles,
   Bell,
+  BarChart,
 } from "lucide-react";
+import { getErrorMessage } from "@/types";
 import { getExams } from "@/lib/services/exam-service";
 import { getQuestionStats, seedSampleQuestions } from "@/lib/services/question-service";
 import { seedDefaultCatalogs } from "@/lib/services/seed-catalogs";
@@ -30,22 +32,30 @@ export default function AdminDashboardPage() {
   const [seedMessage, setSeedMessage] = useState<string | null>(null);
   const [isSeeding, setIsSeeding] = useState(false);
 
-  const fetchStats = async () => {
+  const fetchStats = useCallback(async () => {
     setLoading(true);
-    const [exams, qStats] = await Promise.all([
-      getExams(true),
-      getQuestionStats(),
-    ]);
-    setExamCount(exams.length);
-    setQuestionCount(qStats.totalCount);
-    setVerifiedCount(qStats.verifiedCount);
-    setUnverifiedCount(qStats.unverifiedCount);
-    setLoading(false);
-  };
+    try {
+      const [exams, qStats] = await Promise.all([
+        getExams(true),
+        getQuestionStats(),
+      ]);
+      setExamCount(exams.length);
+      setQuestionCount(qStats.totalCount);
+      setVerifiedCount(qStats.verifiedCount);
+      setUnverifiedCount(qStats.unverifiedCount);
+    } catch (err) {
+      console.error("Failed to fetch admin dashboard stats:", err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    fetchStats();
-  }, []);
+    const timer = window.setTimeout(() => {
+      void fetchStats();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchStats]);
 
   const handleSeedDefaults = async () => {
     setIsSeeding(true);
@@ -53,10 +63,14 @@ export default function AdminDashboardPage() {
     try {
       const catRes = await seedDefaultCatalogs();
       const qRes = await seedSampleQuestions(user?.uid || "admin");
-      setSeedMessage(`Seeded ${catRes.examCount} exams, ${catRes.subjectCount} subjects, and ${qRes} sample questions!`);
+      if (catRes.examCount === 0 && catRes.subjectCount === 0 && qRes === 0) {
+        setSeedMessage("All default exams, subjects, and sample questions already exist — nothing new seeded.");
+      } else {
+        setSeedMessage(`Seeded ${catRes.examCount} exams, ${catRes.subjectCount} subjects, and ${qRes} sample questions!`);
+      }
       await fetchStats();
-    } catch (err: any) {
-      setSeedMessage(`Seeding error: ${err?.message || "Failed"}`);
+    } catch (err: unknown) {
+      setSeedMessage(`Seeding error: ${getErrorMessage(err, "Failed")}`);
     } finally {
       setIsSeeding(false);
     }
@@ -104,7 +118,6 @@ export default function AdminDashboardPage() {
 
       {/* Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Metric 1 */}
         <Card>
           <CardContent className="p-5 flex items-center justify-between">
             <div>
@@ -134,7 +147,6 @@ export default function AdminDashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Metric 2 */}
         <Card>
           <CardContent className="p-5 flex items-center justify-between">
             <div>
@@ -149,13 +161,12 @@ export default function AdminDashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Metric 3 */}
         <Card>
           <CardContent className="p-5 flex items-center justify-between">
             <div>
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Infrastructure</p>
               <h3 className="text-sm font-bold mt-2 text-emerald-600 dark:text-emerald-400">
-                $0 / 0 BDT (Hobby)
+                Firebase Spark Plan
               </h3>
             </div>
             <div className="h-10 w-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
@@ -164,7 +175,6 @@ export default function AdminDashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Metric 4 */}
         <Card>
           <CardContent className="p-5 flex items-center justify-between">
             <div>
@@ -180,7 +190,7 @@ export default function AdminDashboardPage() {
         </Card>
       </div>
 
-      {/* Quick Navigation Panels */}
+      {/* Quick Navigation Panels covering all Admin Modules */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         <Link href="/admin/questions" className="group">
           <Card className="h-full hover:border-indigo-400/60 dark:hover:border-indigo-600/60 transition-all">
@@ -192,14 +202,14 @@ export default function AdminDashboardPage() {
                 Question Management
               </CardTitle>
               <CardDescription className="text-xs">
-                Create, filter, publish, and edit MCQs with Bengali Unicode and KaTeX equations.
+                Create, filter, publish, and verify MCQs with Bengali Unicode and KaTeX equations.
               </CardDescription>
             </CardHeader>
           </Card>
         </Link>
 
         <Link href="/admin/exams" className="group">
-          <Card className="h-full hover:border-indigo-400/60 dark:hover:border-indigo-600/60 transition-all">
+          <Card className="h-full hover:border-sky-400/60 dark:hover:border-sky-600/60 transition-all">
             <CardHeader className="pb-3">
               <div className="h-9 w-9 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center mb-2">
                 <FolderTree className="h-5 w-5" />
@@ -208,14 +218,14 @@ export default function AdminDashboardPage() {
                 Exam Categories
               </CardTitle>
               <CardDescription className="text-xs">
-                Configure BCS, Bank Job, Primary & Govt Jobs, and add future recruitment tracks.
+                Configure BCS, Bank Job, Primary & Govt Jobs, and recruitment tracks.
               </CardDescription>
             </CardHeader>
           </Card>
         </Link>
 
         <Link href="/admin/subjects" className="group">
-          <Card className="h-full hover:border-indigo-400/60 dark:hover:border-indigo-600/60 transition-all">
+          <Card className="h-full hover:border-emerald-400/60 dark:hover:border-emerald-600/60 transition-all">
             <CardHeader className="pb-3">
               <div className="h-9 w-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-2">
                 <BookOpen className="h-5 w-5" />
@@ -225,6 +235,22 @@ export default function AdminDashboardPage() {
               </CardTitle>
               <CardDescription className="text-xs">
                 Manage syllabus subjects, descriptions, and sequence ordering.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
+
+        <Link href="/admin/mock-tests" className="group">
+          <Card className="h-full hover:border-indigo-400/60 dark:hover:border-indigo-600/60 transition-all">
+            <CardHeader className="pb-3">
+              <div className="h-9 w-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-2">
+                <FileCheck2 className="h-5 w-5" />
+              </div>
+              <CardTitle className="text-base font-semibold group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                Mock Tests
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Publish or draft timed model examinations with custom negative marking rules.
               </CardDescription>
             </CardHeader>
           </Card>
@@ -240,7 +266,39 @@ export default function AdminDashboardPage() {
                 Push Notifications & Streak Targeting
               </CardTitle>
               <CardDescription className="text-xs">
-                Send instant push alerts to mobile & web apps and target candidates by daily streak cohorts.
+                Send push alerts to mobile & web apps and target candidates by streak cohorts.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
+
+        <Link href="/admin/users" className="group">
+          <Card className="h-full hover:border-purple-400/60 dark:hover:border-purple-600/60 transition-all">
+            <CardHeader className="pb-3">
+              <div className="h-9 w-9 rounded-lg bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center mb-2">
+                <Users className="h-5 w-5" />
+              </div>
+              <CardTitle className="text-base font-semibold group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
+                Users & Roles
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Review registered candidates, inspect streaks, and manage administrator roles.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
+
+        <Link href="/admin/reports" className="group">
+          <Card className="h-full hover:border-teal-400/60 dark:hover:border-teal-600/60 transition-all">
+            <CardHeader className="pb-3">
+              <div className="h-9 w-9 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center mb-2">
+                <BarChart className="h-5 w-5" />
+              </div>
+              <CardTitle className="text-base font-semibold group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors">
+                Reports & Syllabus Coverage
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Monitor verification progress per subject and jump directly into review queues.
               </CardDescription>
             </CardHeader>
           </Card>

@@ -38,7 +38,7 @@ function shuffleArray<T>(array: T[]): T[] {
 }
 
 /**
- * Generates an authentic 200-question BPSC Preliminary Mock Test
+ * Generates an authentic 200-question verified BPSC Preliminary Mock Test
  * by selecting questions according to the official subject quotas.
  */
 export async function generateBpscStandardQuestions(): Promise<{
@@ -48,13 +48,12 @@ export async function generateBpscStandardQuestions(): Promise<{
   const selectedQuestions: Question[] = [];
   const quotaBreakdown: Record<string, number> = {};
 
-  // Fetch questions for each subject in parallel
   const fetchPromises = BPSC_OFFICIAL_DISTRIBUTION.map(async (item) => {
     try {
-      // Query up to 3x quota to ensure diverse random selection
       const q = query(
         questionsCol(),
         where("status", "==", "published"),
+        where("adminVerified", "==", true),
         where("subjectId", "==", item.subjectId),
         limit(item.quota * 4)
       );
@@ -85,7 +84,6 @@ export async function generateBpscStandardQuestions(): Promise<{
     quotaBreakdown[res.subjectId] = res.count;
   }
 
-  // Final shuffle so questions from different subjects are distributed realistically
   return {
     questions: shuffleArray(selectedQuestions),
     quotaBreakdown,

@@ -15,6 +15,7 @@ export const COLLECTIONS = {
   LEADERBOARD_SCORES: "leaderboardScores",
   LIVE_ROOMS: "liveRooms",
   NOTIFICATIONS: "notifications",
+  SYSTEM_COUNTERS: "system_counters",
 } as const;
 
 // Typed Firestore document helpers
@@ -49,6 +50,8 @@ export const liveRoomPlayerDoc = (roomId: string, uid: string) => doc(db, COLLEC
 
 export const notificationsCol = () => collection(db, COLLECTIONS.NOTIFICATIONS);
 export const notificationDoc = (id: string) => doc(db, COLLECTIONS.NOTIFICATIONS, id);
+
+export const systemCounterDoc = (id: string) => doc(db, COLLECTIONS.SYSTEM_COUNTERS, id);
 
 // User Subcollections
 export const userBookmarksCol = (uid: string) => collection(db, COLLECTIONS.USERS, uid, "bookmarks");

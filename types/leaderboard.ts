@@ -1,3 +1,5 @@
+import { FirestoreTimestamp } from "./common";
+
 export type LeaderboardPeriod = "daily" | "weekly" | "allTime";
 
 export interface LeaderboardEntry {
@@ -10,5 +12,5 @@ export interface LeaderboardEntry {
   score: number;
   questionsAttempted: number;
   accuracy: number;
-  updatedAt: any;
+  updatedAt: FirestoreTimestamp;
 }

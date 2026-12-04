@@ -10,18 +10,15 @@ import {
   Trash2,
   RefreshCw,
   Sparkles,
-  Users,
   CheckCircle2,
-  ExternalLink,
-  Trophy,
-  Zap,
-  AlertCircle,
 } from "lucide-react";
 import {
   AppNotification,
   NotificationCategory,
   StreakTargetSegment,
   UserProfile,
+  Exam,
+  getErrorMessage,
 } from "@/types";
 import {
   STREAK_SEGMENTS,
@@ -32,6 +29,7 @@ import {
   deleteNotification,
   formatStreakTargetBadge,
 } from "@/lib/services/notification-service";
+import { getExams } from "@/lib/services/exam-service";
 import { getUsers } from "@/lib/services/user-service";
 import { getEffectiveUserStreak } from "@/lib/calculations/streak";
 import { useAuth } from "@/hooks/useAuth";
@@ -109,8 +107,10 @@ export default function AdminNotificationsPage() {
   const { user } = useAuth();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
+  const [busyNotifId, setBusyNotifId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Composer State
@@ -125,22 +125,34 @@ export default function AdminNotificationsPage() {
   const [actionUrl, setActionUrl] = useState("/practice");
   const [isPinned, setIsPinned] = useState(false);
 
+  const loadNotificationsOnly = useCallback(async () => {
+    const notifList = await getNotifications(40);
+    setNotifications(notifList);
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [notifList, userList] = await Promise.all([
+      const [notifList, userList, examList] = await Promise.all([
         getNotifications(40),
-        getUsers(500),
+        getUsers(200),
+        getExams(true),
       ]);
       setNotifications(notifList);
       setUsers(userList);
+      setExams(examList);
+    } catch (err) {
+      setFeedback(`Error loading notifications hub: ${getErrorMessage(err)}`);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    const timer = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadData]);
 
   // Calculate live streak cohort counts from users
@@ -202,34 +214,55 @@ export default function AdminNotificationsPage() {
       setTitle("");
       setBody("");
       setIsPinned(false);
-      await loadData();
+      await loadNotificationsOnly();
       setFeedback(
         "পুশ নোটিফিকেশন সফলভাবে পাঠানো হয়েছে! মোবাইল অ্যাপ এবং ওয়েব অ্যাপে তাৎক্ষণিক পৌঁছে গেছে।"
       );
-    } catch (err: any) {
-      setFeedback(`Error sending notification: ${err?.message}`);
+    } catch (err: unknown) {
+      setFeedback(`Error sending notification: ${getErrorMessage(err)}`);
     } finally {
       setIsSending(false);
     }
   };
 
   const handleTogglePin = async (notif: AppNotification) => {
+    setBusyNotifId(notif.id);
     const nextPin = !notif.isPinned;
-    await toggleNotificationPin(notif.id, nextPin);
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === notif.id ? { ...n, isPinned: nextPin } : n))
-    );
+    try {
+      await toggleNotificationPin(notif.id, nextPin);
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notif.id ? { ...n, isPinned: nextPin } : n))
+      );
+    } catch (err) {
+      setFeedback(`Failed to update pin: ${getErrorMessage(err)}`);
+    } finally {
+      setBusyNotifId(null);
+    }
   };
 
   const handleResend = async (notif: AppNotification) => {
-    await resendNotification(notif.id);
-    await loadData();
-    setFeedback(`"${notif.title}" নোটিফিকেশনটি পুনরায় পুশ করা হয়েছে!`);
+    setBusyNotifId(notif.id);
+    try {
+      await resendNotification(notif.id);
+      await loadNotificationsOnly();
+      setFeedback(`"${notif.title}" নোটিফিকেশনটি পুনরায় পুশ করা হয়েছে!`);
+    } catch (err) {
+      setFeedback(`Failed to resend notification: ${getErrorMessage(err)}`);
+    } finally {
+      setBusyNotifId(null);
+    }
   };
 
   const handleDelete = async (id: string) => {
-    await deleteNotification(id);
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    setBusyNotifId(id);
+    try {
+      await deleteNotification(id);
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+    } catch (err) {
+      setFeedback(`Failed to delete notification: ${getErrorMessage(err)}`);
+    } finally {
+      setBusyNotifId(null);
+    }
   };
 
   const categoryLabels: Record<NotificationCategory, { label: string; color: string }> = {
@@ -468,9 +501,11 @@ export default function AdminNotificationsPage() {
                   className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs"
                 >
                   <option value="all">সকল পরীক্ষার্থী (All Candidates)</option>
-                  <option value="exam_bcs">বিসিএস প্রিলিমিনারি (BCS Preliminary)</option>
-                  <option value="exam_bank">ব্যাংক জব (Bank Jobs)</option>
-                  <option value="exam_primary">প্রাইমারি ও সরকারি চাকরি (Govt Jobs)</option>
+                  {exams.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -629,6 +664,7 @@ export default function AdminNotificationsPage() {
                     <Button
                       variant="outline"
                       size="sm"
+                      disabled={busyNotifId === n.id}
                       onClick={() => handleResend(n)}
                       className="text-xs gap-1.5 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800"
                     >
@@ -639,6 +675,7 @@ export default function AdminNotificationsPage() {
                     <Button
                       variant="outline"
                       size="sm"
+                      disabled={busyNotifId === n.id}
                       onClick={() => handleTogglePin(n)}
                       className="text-xs gap-1.5"
                     >
@@ -658,6 +695,7 @@ export default function AdminNotificationsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      disabled={busyNotifId === n.id}
                       onClick={() => handleDelete(n.id)}
                       className="text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 p-2"
                       aria-label="Delete notification"

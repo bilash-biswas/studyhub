@@ -13,7 +13,6 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 const os = require('os');
-const katex = require('katex');
 
 const PROJECT_ID = 'studyhub-bd-39887';
 const MASTER_FILE = path.resolve('C:/Users/AC/.gemini/antigravity/scratch/bcs_question_bank/all_bcs_10th_to_50th_master.json');

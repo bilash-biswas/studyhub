@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import Image from "next/image";
 import {
   Bookmark,
   CheckCircle2,
@@ -9,11 +10,10 @@ import {
   Flag,
   RotateCcw,
   Send,
-  HelpCircle,
-  AlertCircle,
   Check,
   X,
   Copy,
+  LogOut,
 } from "lucide-react";
 import { Question, AttemptAnswer } from "@/types";
 import { MathText } from "@/components/ui/math-text";
@@ -54,17 +54,91 @@ export function QuestionRunner({
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [copiedExplanation, setCopiedExplanation] = useState(false);
 
-  // Time tracking
-  const startTimeRef = useRef<number>(Date.now());
-  const questionStartTimeRef = useRef<number>(Date.now());
+  const startTimeRef = useRef<number>(0);
+  const questionStartTimeRef = useRef<number>(0);
   const timePerQuestionRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const now = Date.now();
+    startTimeRef.current = now;
+    questionStartTimeRef.current = now;
+  }, []);
 
   const currentQuestion = questions[currentIndex];
   const totalQuestions = questions.length;
 
-  // Keyboard Navigation & Shortcuts (Minimal UX)
+  const handleIndexChange = useCallback(
+    (newIndex: number) => {
+      if (newIndex < 0 || newIndex >= totalQuestions || newIndex === currentIndex || !currentQuestion) return;
+
+      const now = Date.now();
+      const timeSpent = questionStartTimeRef.current > 0
+        ? Math.max(1, Math.round((now - questionStartTimeRef.current) / 1000))
+        : 1;
+      timePerQuestionRef.current[currentQuestion.id] =
+        (timePerQuestionRef.current[currentQuestion.id] || 0) + timeSpent;
+
+      questionStartTimeRef.current = now;
+      setCurrentIndex(newIndex);
+    },
+    [totalQuestions, currentIndex, currentQuestion]
+  );
+
+  const handleOptionSelect = useCallback(
+    (optionId: string) => {
+      if (!currentQuestion || isSubmitting) return;
+      if (feedbackMode === "instant" && selectedAnswers[currentQuestion.id]) {
+        return;
+      }
+
+      setSelectedAnswers((prev) => ({
+        ...prev,
+        [currentQuestion.id]: optionId,
+      }));
+    },
+    [currentQuestion, isSubmitting, feedbackMode, selectedAnswers]
+  );
+
+  const handleClearSelection = useCallback(() => {
+    if (feedbackMode === "instant" || !currentQuestion) return;
+    setSelectedAnswers((prev) => {
+      const copy = { ...prev };
+      delete copy[currentQuestion.id];
+      return copy;
+    });
+  }, [feedbackMode, currentQuestion]);
+
+  const handleToggleMark = useCallback(() => {
+    if (!currentQuestion) return;
+    setMarkedQuestions((prev) => ({
+      ...prev,
+      [currentQuestion.id]: !prev[currentQuestion.id],
+    }));
+  }, [currentQuestion]);
+
+  const handleToggleBookmark = useCallback(async () => {
+    if (!user || !currentQuestion) return;
+    try {
+      const newStatus = await toggleBookmark(user.uid, currentQuestion.id);
+      setBookmarkedMap((prev) => ({
+        ...prev,
+        [currentQuestion.id]: newStatus,
+      }));
+    } catch (err) {
+      console.error("Bookmark toggle failed:", err);
+    }
+  }, [user, currentQuestion]);
+
+  // Keyboard Navigation & Escape modal close
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (showConfirmModal && !isSubmitting) {
+          setShowConfirmModal(false);
+        }
+        return;
+      }
+
       const target = e.target as HTMLElement;
       if (
         target?.tagName === "INPUT" ||
@@ -77,14 +151,12 @@ export function QuestionRunner({
       }
 
       const key = e.key.toLowerCase();
-
-      // 1, 2, 3, 4, 5 or A, B, C, D, E for option selection
       const keyMap: Record<string, number> = {
-        "1": 0, "a": 0,
-        "2": 1, "b": 1,
-        "3": 2, "c": 2,
-        "4": 3, "d": 3,
-        "5": 4, "e": 4,
+        "1": 0, a: 0,
+        "2": 1, b: 1,
+        "3": 2, c: 2,
+        "4": 3, d: 3,
+        "5": 4, e: 4,
       };
 
       if (key in keyMap) {
@@ -96,7 +168,6 @@ export function QuestionRunner({
         return;
       }
 
-      // ArrowRight or N -> Next
       if (e.key === "ArrowRight" || key === "n") {
         if (currentIndex < totalQuestions - 1) {
           e.preventDefault();
@@ -105,7 +176,6 @@ export function QuestionRunner({
         return;
       }
 
-      // ArrowLeft or P -> Previous
       if (e.key === "ArrowLeft" || key === "p") {
         if (currentIndex > 0) {
           e.preventDefault();
@@ -114,111 +184,70 @@ export function QuestionRunner({
         return;
       }
 
-      // F -> Flag for review
       if (key === "f") {
         e.preventDefault();
         handleToggleMark();
         return;
       }
 
-      // M -> Toggle Bookmark
       if (key === "m") {
         e.preventDefault();
         handleToggleBookmark();
-        return;
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentIndex, totalQuestions, currentQuestion, showConfirmModal, isSubmitting, feedbackMode, selectedAnswers]);
+  }, [
+    currentIndex,
+    totalQuestions,
+    currentQuestion,
+    showConfirmModal,
+    isSubmitting,
+    handleOptionSelect,
+    handleIndexChange,
+    handleToggleMark,
+    handleToggleBookmark,
+  ]);
 
   // Check bookmark status for current question
   useEffect(() => {
+    let active = true;
     async function checkCurrentBookmark() {
       if (!user || !currentQuestion) return;
       if (bookmarkedMap[currentQuestion.id] === undefined) {
         const isBm = await isQuestionBookmarked(user.uid, currentQuestion.id);
-        setBookmarkedMap((prev) => ({ ...prev, [currentQuestion.id]: isBm }));
+        if (active) {
+          setBookmarkedMap((prev) => ({ ...prev, [currentQuestion.id]: isBm }));
+        }
       }
     }
     checkCurrentBookmark();
+    return () => {
+      active = false;
+    };
   }, [currentQuestion, user, bookmarkedMap]);
 
-  // Record time spent on previous question when switching
-  const handleIndexChange = (newIndex: number) => {
-    if (newIndex < 0 || newIndex >= totalQuestions || newIndex === currentIndex) return;
-
-    const timeSpent = Math.max(1, Math.round((Date.now() - questionStartTimeRef.current) / 1000));
-    timePerQuestionRef.current[currentQuestion.id] =
-      (timePerQuestionRef.current[currentQuestion.id] || 0) + timeSpent;
-
-    questionStartTimeRef.current = Date.now();
-    setCurrentIndex(newIndex);
-  };
-
-  // Option Click Handler
-  const handleOptionSelect = (optionId: string) => {
-    if (!currentQuestion) return;
-
-    // In instant mode, if already answered, don't allow changing to enforce learning
-    if (feedbackMode === "instant" && selectedAnswers[currentQuestion.id]) {
-      return;
-    }
-
-    setSelectedAnswers((prev) => ({
-      ...prev,
-      [currentQuestion.id]: optionId,
-    }));
-  };
-
-  // Clear Selection
-  const handleClearSelection = () => {
-    if (feedbackMode === "instant") return;
-    setSelectedAnswers((prev) => {
-      const copy = { ...prev };
-      delete copy[currentQuestion.id];
-      return copy;
-    });
-  };
-
-  // Toggle Review Flag
-  const handleToggleMark = () => {
-    setMarkedQuestions((prev) => ({
-      ...prev,
-      [currentQuestion.id]: !prev[currentQuestion.id],
-    }));
-  };
-
-  // Toggle Bookmark
-  const handleToggleBookmark = async () => {
-    if (!user || !currentQuestion) return;
-    try {
-      const newStatus = await toggleBookmark(user.uid, currentQuestion.id);
-      setBookmarkedMap((prev) => ({
-        ...prev,
-        [currentQuestion.id]: newStatus,
-      }));
-    } catch (err) {
-      console.error("Bookmark toggle failed:", err);
-    }
-  };
-
-  // Calculate final payload and submit
   const handleSubmitSession = async () => {
+    if (!currentQuestion || isSubmitting) return;
     setIsSubmitting(true);
-    // Record time for last question
-    const timeSpent = Math.max(1, Math.round((Date.now() - questionStartTimeRef.current) / 1000));
+    const now = Date.now();
+    const timeSpent = questionStartTimeRef.current > 0
+      ? Math.max(1, Math.round((now - questionStartTimeRef.current) / 1000))
+      : 1;
     timePerQuestionRef.current[currentQuestion.id] =
       (timePerQuestionRef.current[currentQuestion.id] || 0) + timeSpent;
 
-    const totalDurationSeconds = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
+    const totalDurationSeconds = startTimeRef.current > 0
+      ? Math.max(1, Math.round((now - startTimeRef.current) / 1000))
+      : 1;
 
     const attemptAnswers: AttemptAnswer[] = questions.map((q) => {
       const chosen = selectedAnswers[q.id] || null;
       const isCorrect = chosen === q.correctOptionId;
       return {
         questionId: q.id,
+        subjectId: q.subjectId,
         selectedOptionId: chosen,
         correctOptionId: q.correctOptionId,
         isCorrect,
@@ -227,8 +256,11 @@ export function QuestionRunner({
       };
     });
 
-    await onComplete(attemptAnswers, totalDurationSeconds);
-    setIsSubmitting(false);
+    try {
+      await onComplete(attemptAnswers, totalDurationSeconds);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   if (!currentQuestion) {
@@ -239,12 +271,10 @@ export function QuestionRunner({
     );
   }
 
-  // Answer state for current question
   const currentSelectedOptionId = selectedAnswers[currentQuestion.id];
   const isCurrentAnswered = Boolean(currentSelectedOptionId);
   const isCurrentMarked = Boolean(markedQuestions[currentQuestion.id]);
   const isCurrentBookmarked = Boolean(bookmarkedMap[currentQuestion.id]);
-
   const answeredCount = Object.keys(selectedAnswers).length;
   const progressPercent = Math.round(((currentIndex + 1) / totalQuestions) * 100);
 
@@ -253,35 +283,49 @@ export function QuestionRunner({
       {/* Top Header Bar */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div>
-            <div className="flex items-center gap-2">
-              {examTitle && (
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  {examTitle}
+          <div className="flex items-center gap-2">
+            {onExit && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onExit}
+                aria-label="Exit practice"
+                className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 h-8 px-2"
+              >
+                <LogOut className="h-3.5 w-3.5 mr-1" />
+                Exit
+              </Button>
+            )}
+            <div>
+              <div className="flex items-center gap-2">
+                {examTitle && (
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {examTitle}
+                  </span>
+                )}
+                {subjectTitle && (
+                  <>
+                    <span className="text-slate-300 dark:text-slate-700">•</span>
+                    <span className="text-slate-500 dark:text-slate-400">{subjectTitle}</span>
+                  </>
+                )}
+                <span className="text-slate-300 dark:text-slate-700">•</span>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-[#818CF8] font-medium capitalize">
+                  {feedbackMode === "instant" ? "Instant Feedback" : "Exam Mode"}
                 </span>
-              )}
-              {subjectTitle && (
-                <>
-                  <span className="text-slate-300 dark:text-slate-700">•</span>
-                  <span className="text-slate-500 dark:text-slate-400">{subjectTitle}</span>
-                </>
-              )}
-              <span className="text-slate-300 dark:text-slate-700">•</span>
-              <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-[#818CF8] font-medium capitalize">
-                {feedbackMode === "instant" ? "Instant Feedback" : "Exam Mode"}
-              </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Question {currentIndex + 1} of {totalQuestions} ({answeredCount} answered)
+              </p>
             </div>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Question {currentIndex + 1} of {totalQuestions} ({answeredCount} answered)
-            </p>
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Bookmark button */}
             <button
               type="button"
               onClick={handleToggleBookmark}
-              className={`p-2 rounded-lg border text-xs flex items-center gap-1.5 transition-colors ${
+              aria-label={isCurrentBookmarked ? "Remove Bookmark" : "Bookmark Question"}
+              className={`p-2 rounded-lg border text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
                 isCurrentBookmarked
                   ? "bg-[#EEF2FF] border-[#4F46E5] text-[#4F46E5] dark:bg-[#312E81] dark:border-[#818CF8] dark:text-[#A5B4FC]"
                   : "border-slate-200 dark:border-slate-800 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800"
@@ -294,7 +338,6 @@ export function QuestionRunner({
               </span>
             </button>
 
-            {/* Submit Button */}
             <Button
               variant="primary"
               size="sm"
@@ -307,7 +350,6 @@ export function QuestionRunner({
           </div>
         </div>
 
-        {/* Progress bar */}
         <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
           <div
             className="bg-[#4F46E5] dark:bg-[#818CF8] h-full transition-all duration-300 rounded-full"
@@ -316,12 +358,10 @@ export function QuestionRunner({
         </div>
       </div>
 
-      {/* Main Runner Grid (Question Arena + Palette) */}
+      {/* Main Runner Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        {/* Question Area (3 Cols) */}
         <div className="lg:col-span-3 space-y-5">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 sm:p-6 shadow-xs space-y-5">
-            {/* Question Badges */}
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span className="font-semibold text-slate-600 dark:text-slate-300">
                 Question {currentIndex + 1}
@@ -332,23 +372,23 @@ export function QuestionRunner({
               </div>
             </div>
 
-            {/* Question Text */}
             <div className="text-base sm:text-lg font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
               <MathText text={currentQuestion.question} />
             </div>
 
-            {/* Optional Image */}
             {currentQuestion.imageUrl && (
               <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 max-h-64 flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-2">
-                <img
+                <Image
                   src={currentQuestion.imageUrl}
-                  alt="Question Diagram"
-                  className="max-h-60 object-contain"
+                  alt="Question diagram"
+                  width={640}
+                  height={360}
+                  unoptimized
+                  className="w-auto h-auto max-h-60 object-contain"
                 />
               </div>
             )}
 
-            {/* Options List */}
             <div className="space-y-3 pt-2">
               {currentQuestion.options.map((option) => {
                 const isSelected = currentSelectedOptionId === option.id;
@@ -373,7 +413,6 @@ export function QuestionRunner({
                       optionState
                     )}`}
                   >
-                    {/* Option letter badge */}
                     <span
                       className={`h-7 w-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 uppercase transition-colors ${getOptionBadgeStyles(
                         optionState
@@ -382,12 +421,10 @@ export function QuestionRunner({
                       {option.id}
                     </span>
 
-                    {/* Option text */}
                     <div className="flex-1 text-xs sm:text-sm leading-relaxed">
                       <MathText text={option.text} />
                     </div>
 
-                    {/* Indicator Icon for Instant Mode */}
                     {feedbackMode === "instant" && isCurrentAnswered && (
                       <>
                         {option.id === currentQuestion.correctOptionId && (
@@ -407,7 +444,6 @@ export function QuestionRunner({
               })}
             </div>
 
-            {/* Instant Mode Explanation Reveal */}
             {feedbackMode === "instant" && isCurrentAnswered && (
               <div className="p-4 rounded-r-xl border-l-3 border-indigo-500 bg-slate-50/90 dark:bg-slate-900/40 border-y border-r border-slate-200/60 dark:border-slate-800/60 text-xs text-slate-800 dark:text-slate-200 space-y-2 mt-4 animate-in fade-in duration-200">
                 <div className="flex items-center justify-between gap-2 font-bold text-indigo-700 dark:text-indigo-400">
@@ -427,7 +463,7 @@ export function QuestionRunner({
                         setCopiedExplanation(true);
                         setTimeout(() => setCopiedExplanation(false), 2000);
                       }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                       title="সমাধান কপি করুন"
                     >
                       {copiedExplanation ? (
@@ -455,7 +491,6 @@ export function QuestionRunner({
             )}
           </div>
 
-          {/* Bottom Action Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex items-center gap-2">
               <Button
@@ -522,7 +557,7 @@ export function QuestionRunner({
           </div>
         </div>
 
-        {/* Question Palette Sidebar (1 Col) */}
+        {/* Question Palette Sidebar */}
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 shadow-xs space-y-4 sticky top-6">
             <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200">
@@ -532,7 +567,6 @@ export function QuestionRunner({
               </span>
             </div>
 
-            {/* Palette Buttons Grid */}
             <div className="grid grid-cols-5 gap-1.5 max-h-72 overflow-y-auto p-1">
               {questions.map((q, idx) => {
                 const isCurrent = idx === currentIndex;
@@ -563,7 +597,6 @@ export function QuestionRunner({
               })}
             </div>
 
-            {/* Legend */}
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] space-y-1.5 text-slate-500">
               <div className="flex items-center gap-2">
                 <span className="h-3 w-3 rounded-sm bg-[#4F46E5] dark:bg-[#818CF8]" />
@@ -588,9 +621,14 @@ export function QuestionRunner({
 
       {/* Confirmation Submit Modal */}
       {showConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="practice-submit-modal-title"
+        >
           <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            <h3 id="practice-submit-modal-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
               Submit Practice Session?
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">

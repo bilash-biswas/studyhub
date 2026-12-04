@@ -1,21 +1,29 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { DocumentSnapshot } from "firebase/firestore";
 import {
   PlusCircle,
   Filter,
   Search,
-  Sparkles,
   HelpCircle,
   RefreshCw,
   ShieldCheck,
   ShieldAlert,
-  CheckSquare,
   RotateCcw,
   Layers,
+  Database,
 } from "lucide-react";
-import { Question, Exam, Subject, QuestionDifficulty, QuestionStatus } from "@/types";
+import {
+  Question,
+  Exam,
+  Subject,
+  QuestionDifficulty,
+  QuestionStatus,
+  getErrorMessage,
+} from "@/types";
 import {
   getQuestions,
   deleteQuestion,
@@ -26,7 +34,8 @@ import {
   bulkUpdateQuestionAdminVerified,
   resetAllQuestionsVerification,
   getQuestionStats,
-  seedSampleQuestions,
+  rebuildQuestionStatsCounters,
+  QuestionFilters,
 } from "@/lib/services/question-service";
 import { getExams } from "@/lib/services/exam-service";
 import { getSubjects, getSubjectsByExamId } from "@/lib/services/subject-service";
@@ -36,14 +45,15 @@ import { QuestionCard } from "@/components/admin/question-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export default function AdminQuestionsPage() {
+function AdminQuestionsContent() {
+  const searchParams = useSearchParams();
   const { user } = useAuth();
   const [questions, setQuestions] = useState<Question[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [lastDoc, setLastDoc] = useState<any>(null);
+  const lastDocRef = useRef<DocumentSnapshot | null>(null);
   const [hasMore, setHasMore] = useState(false);
 
   // Live Verification Stats
@@ -53,41 +63,33 @@ export default function AdminQuestionsPage() {
     unverifiedCount: number;
   }>({ totalCount: 0, verifiedCount: 0, unverifiedCount: 0 });
 
-  // Filter States
-  const [selectedExamId, setSelectedExamId] = useState<string>("");
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>("");
+  // Filter States (initialized directly from URL query params)
+  const [selectedExamId, setSelectedExamId] = useState<string>(
+    () => searchParams.get("examId") || ""
+  );
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
+    () => searchParams.get("subjectId") || ""
+  );
   const [selectedBatch, setSelectedBatch] = useState<string>("");
   const [selectedDifficulty, setSelectedDifficulty] = useState<string>("");
   const [selectedStatus, setSelectedStatus] = useState<string>("published");
-  const [selectedVerified, setSelectedVerified] = useState<string>("");
+  const [selectedVerified, setSelectedVerified] = useState<string>(() => {
+    const vParam = searchParams.get("verified");
+    return vParam === "true" || vParam === "false" ? vParam : "";
+  });
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [pageSize, setPageSize] = useState<number>(20);
 
   // Multi-select & Bulk Actions State
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+  const [isRebuildingCounters, setIsRebuildingCounters] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resetProgress, setResetProgress] = useState<{ done: number; total: number } | null>(
     null
   );
 
-  const [isSeeding, setIsSeeding] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
-
-  // Read optional query parameters (?verified=false&subjectId=...)
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const vParam = params.get("verified");
-      const subParam = params.get("subjectId");
-      if (vParam === "true" || vParam === "false") {
-        setSelectedVerified(vParam);
-      }
-      if (subParam) {
-        setSelectedSubjectId(subParam);
-      }
-    }
-  }, []);
 
   const refreshStats = useCallback(async () => {
     const res = await getQuestionStats();
@@ -123,32 +125,39 @@ export default function AdminQuestionsPage() {
       if (isReset) {
         setLoading(true);
         setSelectedIds([]);
+        lastDocRef.current = null;
       } else {
         setLoadingMore(true);
       }
 
-      const filters: any = {};
-      if (selectedExamId) filters.examId = selectedExamId;
-      if (selectedSubjectId) filters.subjectId = selectedSubjectId;
-      if (selectedBatch) filters.tag = selectedBatch;
-      if (selectedDifficulty) filters.difficulty = selectedDifficulty as QuestionDifficulty;
-      if (selectedStatus) filters.status = selectedStatus as QuestionStatus;
-      if (selectedVerified === "true") filters.adminVerified = true;
-      if (selectedVerified === "false") filters.adminVerified = false;
+      try {
+        const filters: QuestionFilters = {};
+        if (selectedExamId) filters.examId = selectedExamId;
+        if (selectedSubjectId) filters.subjectId = selectedSubjectId;
+        if (selectedBatch) filters.tag = selectedBatch;
+        if (selectedDifficulty) filters.difficulty = selectedDifficulty as QuestionDifficulty;
+        if (selectedStatus) filters.status = selectedStatus as QuestionStatus;
+        if (selectedVerified === "true") filters.adminVerified = true;
+        if (selectedVerified === "false") filters.adminVerified = false;
 
-      const currentLastDoc = isReset ? null : lastDoc;
-      const res = await getQuestions(filters, pageSize, currentLastDoc);
+        const currentLastDoc = isReset ? null : lastDocRef.current;
+        const res = await getQuestions(filters, pageSize, currentLastDoc);
 
-      if (isReset) {
-        setQuestions(res.questions);
-      } else {
-        setQuestions((prev) => [...prev, ...res.questions]);
+        if (isReset) {
+          setQuestions(res.questions);
+        } else {
+          setQuestions((prev) => [...prev, ...res.questions]);
+        }
+
+        lastDocRef.current = res.lastDoc;
+        setHasMore(res.hasMore);
+      } catch (err) {
+        console.error("Failed to fetch admin questions:", err);
+        setFeedbackMessage(`Error loading questions: ${getErrorMessage(err)}`);
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
       }
-
-      setLastDoc(res.lastDoc);
-      setHasMore(res.hasMore);
-      setLoading(false);
-      setLoadingMore(false);
     },
     [
       selectedExamId,
@@ -158,21 +167,15 @@ export default function AdminQuestionsPage() {
       selectedStatus,
       selectedVerified,
       pageSize,
-      lastDoc,
     ]
   );
 
   useEffect(() => {
-    fetchQuestionsList(true);
-  }, [
-    selectedExamId,
-    selectedSubjectId,
-    selectedBatch,
-    selectedDifficulty,
-    selectedStatus,
-    selectedVerified,
-    pageSize,
-  ]);
+    const timer = window.setTimeout(() => {
+      void fetchQuestionsList(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchQuestionsList]);
 
   // Filtered by Search query locally
   const filteredQuestions = questions.filter((q) => {
@@ -187,23 +190,27 @@ export default function AdminQuestionsPage() {
 
   // Handle Single Verification Toggle
   const handleVerifyToggle = async (id: string, verified: boolean) => {
-    const prevQ = questions.find((q) => q.id === id);
-    await updateQuestionAdminVerified(id, verified, user?.uid || "admin");
+    try {
+      const prevQ = questions.find((q) => q.id === id);
+      await updateQuestionAdminVerified(id, verified, user?.uid || "admin");
 
-    setQuestions((prev) =>
-      prev.map((q) => (q.id === id ? { ...q, adminVerified: verified } : q))
-    );
+      setQuestions((prev) =>
+        prev.map((q) => (q.id === id ? { ...q, adminVerified: verified } : q))
+      );
 
-    if (prevQ && Boolean(prevQ.adminVerified) !== verified) {
-      setStats((prev) => {
-        const delta = verified ? 1 : -1;
-        const nextVerified = Math.max(0, Math.min(prev.totalCount, prev.verifiedCount + delta));
-        return {
-          ...prev,
-          verifiedCount: nextVerified,
-          unverifiedCount: Math.max(0, prev.totalCount - nextVerified),
-        };
-      });
+      if (prevQ && Boolean(prevQ.adminVerified) !== verified) {
+        setStats((prev) => {
+          const delta = verified ? 1 : -1;
+          const nextVerified = Math.max(0, Math.min(prev.totalCount, prev.verifiedCount + delta));
+          return {
+            ...prev,
+            verifiedCount: nextVerified,
+            unverifiedCount: Math.max(0, prev.totalCount - nextVerified),
+          };
+        });
+      }
+    } catch (err) {
+      setFeedbackMessage(`Verification toggle failed: ${getErrorMessage(err)}`);
     }
   };
 
@@ -213,61 +220,81 @@ export default function AdminQuestionsPage() {
     updates: Partial<Question>,
     markVerified?: boolean
   ) => {
-    const prevQ = questions.find((q) => q.id === id);
-    await updateQuestion(id, {
-      ...updates,
-      updatedBy: user?.uid || "admin",
-    });
-
-    setQuestions((prev) =>
-      prev.map((q) => (q.id === id ? { ...q, ...updates } : q))
-    );
-
-    if (
-      typeof markVerified === "boolean" &&
-      prevQ &&
-      Boolean(prevQ.adminVerified) !== markVerified
-    ) {
-      setStats((prev) => {
-        const delta = markVerified ? 1 : -1;
-        const nextVerified = Math.max(0, Math.min(prev.totalCount, prev.verifiedCount + delta));
-        return {
-          ...prev,
-          verifiedCount: nextVerified,
-          unverifiedCount: Math.max(0, prev.totalCount - nextVerified),
-        };
+    try {
+      const prevQ = questions.find((q) => q.id === id);
+      await updateQuestion(id, {
+        ...updates,
+        updatedBy: user?.uid || "admin",
       });
-    }
 
-    setFeedbackMessage(
-      markVerified
-        ? `Question ${id} updated and marked as Admin Verified!`
-        : `Question ${id} updated successfully.`
-    );
+      setQuestions((prev) =>
+        prev.map((q) => (q.id === id ? { ...q, ...updates } : q))
+      );
+
+      if (
+        typeof markVerified === "boolean" &&
+        prevQ &&
+        Boolean(prevQ.adminVerified) !== markVerified
+      ) {
+        setStats((prev) => {
+          const delta = markVerified ? 1 : -1;
+          const nextVerified = Math.max(0, Math.min(prev.totalCount, prev.verifiedCount + delta));
+          return {
+            ...prev,
+            verifiedCount: nextVerified,
+            unverifiedCount: Math.max(0, prev.totalCount - nextVerified),
+          };
+        });
+      }
+
+      setFeedbackMessage(
+        markVerified
+          ? `Question ${id} updated and marked as Admin Verified!`
+          : `Question ${id} updated successfully.`
+      );
+    } catch (err) {
+      setFeedbackMessage(`Update failed: ${getErrorMessage(err)}`);
+    }
   };
 
   // Handle Subject Change
   const handleSubjectChange = async (id: string, newSubjectId: string) => {
-    await updateQuestionSubject(id, newSubjectId, user?.uid || "admin");
-    setQuestions((prev) =>
-      prev.map((q) => (q.id === id ? { ...q, subjectId: newSubjectId } : q))
-    );
+    try {
+      await updateQuestionSubject(id, newSubjectId, user?.uid || "admin");
+      setQuestions((prev) =>
+        prev.map((q) => (q.id === id ? { ...q, subjectId: newSubjectId } : q))
+      );
+    } catch (err) {
+      setFeedbackMessage(`Subject update failed: ${getErrorMessage(err)}`);
+    }
   };
 
   // Handle Status Change
   const handleStatusChange = async (id: string, status: "draft" | "published" | "archived") => {
-    await updateQuestionStatus(id, status, user?.uid || "admin");
-    setQuestions((prev) =>
-      prev.map((q) => (q.id === id ? { ...q, status } : q))
-    );
+    try {
+      await updateQuestionStatus(id, status, user?.uid || "admin");
+      setQuestions((prev) => {
+        if (selectedStatus && status !== selectedStatus) {
+          return prev.filter((q) => q.id !== id);
+        }
+        return prev.map((q) => (q.id === id ? { ...q, status } : q));
+      });
+      await refreshStats();
+    } catch (err) {
+      setFeedbackMessage(`Status update failed: ${getErrorMessage(err)}`);
+    }
   };
 
   // Handle Delete
   const handleDelete = async (id: string) => {
-    await deleteQuestion(id);
-    setQuestions((prev) => prev.filter((q) => q.id !== id));
-    setSelectedIds((prev) => prev.filter((item) => item !== id));
-    await refreshStats();
+    try {
+      await deleteQuestion(id);
+      setQuestions((prev) => prev.filter((q) => q.id !== id));
+      setSelectedIds((prev) => prev.filter((item) => item !== id));
+      await refreshStats();
+    } catch (err) {
+      setFeedbackMessage(`Delete failed: ${getErrorMessage(err)}`);
+    }
   };
 
   // Multi-select helpers
@@ -313,10 +340,30 @@ export default function AdminQuestionsPage() {
           ? `${count}টি প্রশ্ন সফলভাবে ভেরিফাইড (Verified) হিসেবে চিহ্নিত করা হয়েছে!`
           : `${count}টি প্রশ্ন আন-ভেরিফাইড (রিভিউ প্রয়োজন) হিসেবে চিহ্নিত করা হয়েছে।`
       );
-    } catch (err: any) {
-      setFeedbackMessage(`Bulk update error: ${err?.message}`);
+    } catch (err: unknown) {
+      setFeedbackMessage(`Bulk update error: ${getErrorMessage(err)}`);
     } finally {
       setIsBulkUpdating(false);
+    }
+  };
+
+  const handleRebuildCounterCache = async () => {
+    setIsRebuildingCounters(true);
+    setFeedbackMessage(null);
+    try {
+      const rebuilt = await rebuildQuestionStatsCounters();
+      setStats({
+        totalCount: rebuilt.totalPublished,
+        verifiedCount: rebuilt.totalVerified,
+        unverifiedCount: rebuilt.totalUnverified,
+      });
+      setFeedbackMessage(
+        `Counter cache synced! (${rebuilt.totalVerified.toLocaleString()} verified / ${rebuilt.totalPublished.toLocaleString()} published)`
+      );
+    } catch (err: unknown) {
+      setFeedbackMessage(`Counter rebuild error: ${getErrorMessage(err)}`);
+    } finally {
+      setIsRebuildingCounters(false);
     }
   };
 
@@ -343,29 +390,11 @@ export default function AdminQuestionsPage() {
           ? `${count}টি প্রশ্ন ভেরিফাইড হিসেবে আপডেট করা হয়েছে।`
           : `${count}টি প্রশ্ন আন-ভেরিফাইড (রিভিউ প্রয়োজন) অবস্থায় রিসেট করা হয়েছে। এখন আপনি ম্যানুয়ালি রিভিউ ও ভেরিফাই করতে পারবেন!`
       );
-    } catch (err: any) {
-      setFeedbackMessage(`Reset error: ${err?.message}`);
+    } catch (err: unknown) {
+      setFeedbackMessage(`Reset error: ${getErrorMessage(err)}`);
     } finally {
       setIsBulkUpdating(false);
       setResetProgress(null);
-    }
-  };
-
-  // Handle Seed Sample Questions
-  const handleSeed = async () => {
-    setIsSeeding(true);
-    setFeedbackMessage(null);
-    try {
-      const count = await seedSampleQuestions(user?.uid || "admin");
-      setFeedbackMessage(
-        count > 0 ? `Successfully seeded ${count} sample questions!` : "Sample questions already exist."
-      );
-      await fetchQuestionsList(true);
-      await refreshStats();
-    } catch (err: any) {
-      setFeedbackMessage(`Seeding error: ${err?.message}`);
-    } finally {
-      setIsSeeding(false);
     }
   };
 
@@ -388,6 +417,17 @@ export default function AdminQuestionsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleRebuildCounterCache}
+            isLoading={isRebuildingCounters}
+            className="text-xs gap-1.5"
+          >
+            <Database className="h-3.5 w-3.5" />
+            Rebuild Counter Cache
+          </Button>
+
           <Button
             variant="outline"
             size="sm"
@@ -591,8 +631,12 @@ export default function AdminQuestionsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 text-xs">
           {/* Exam Filter */}
           <select
+            aria-label="Filter by exam"
             value={selectedExamId}
-            onChange={(e) => setSelectedExamId(e.target.value)}
+            onChange={(e) => {
+              setSelectedExamId(e.target.value);
+              setSelectedSubjectId("");
+            }}
             className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             <option value="">All Exams (সব পরীক্ষা)</option>
@@ -836,5 +880,19 @@ export default function AdminQuestionsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AdminQuestionsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-12 text-center text-xs text-slate-500">
+          Loading question management workbench...
+        </div>
+      }
+    >
+      <AdminQuestionsContent />
+    </Suspense>
   );
 }

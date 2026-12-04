@@ -17,7 +17,8 @@ import {
   X,
   Sparkles,
 } from "lucide-react";
-import { Question, QuestionDifficulty, Subject } from "@/types";
+import { Question, QuestionDifficulty, Subject, getErrorMessage } from "@/types";
+import { questionSchema } from "@/lib/validations/question";
 import { MathText } from "@/components/ui/math-text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,6 +60,7 @@ export function QuestionCard({
   const [isVerifying, setIsVerifying] = useState(false);
   const [isChangingSubject, setIsChangingSubject] = useState(false);
   const [copiedExplanation, setCopiedExplanation] = useState(false);
+  const [cardError, setCardError] = useState<string | null>(null);
 
   // Inline Quick Edit State
   const [isQuickEditing, setIsQuickEditing] = useState(false);
@@ -91,35 +93,60 @@ export function QuestionCard({
   const handleTogglePublish = async () => {
     if (!onStatusChange) return;
     setIsStatusChanging(true);
+    setCardError(null);
     const nextStatus = question.status === "published" ? "draft" : "published";
-    await onStatusChange(question.id, nextStatus);
-    setIsStatusChanging(false);
+    try {
+      await onStatusChange(question.id, nextStatus);
+    } catch (err) {
+      setCardError(getErrorMessage(err, "Failed to update publish status."));
+    } finally {
+      setIsStatusChanging(false);
+    }
   };
 
   const handleDelete = async () => {
     if (!onDelete) return;
     setIsDeleting(true);
-    await onDelete(question.id);
-    setIsDeleting(false);
-    setShowConfirmDelete(false);
+    setCardError(null);
+    try {
+      await onDelete(question.id);
+      setShowConfirmDelete(false);
+    } catch (err) {
+      setCardError(getErrorMessage(err, "Failed to delete question."));
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleToggleVerify = async () => {
     if (!onVerifyToggle) return;
     setIsVerifying(true);
-    await onVerifyToggle(question.id, !question.adminVerified);
-    setIsVerifying(false);
+    setCardError(null);
+    try {
+      await onVerifyToggle(question.id, !question.adminVerified);
+    } catch (err) {
+      setCardError(getErrorMessage(err, "Failed to update verification status."));
+    } finally {
+      setIsVerifying(false);
+    }
   };
 
   const handleSubjectChange = async (newSubId: string) => {
     if (!onSubjectChange || newSubId === question.subjectId) return;
     setIsChangingSubject(true);
-    await onSubjectChange(question.id, newSubId);
-    setEditSubjectId(newSubId);
-    setIsChangingSubject(false);
+    setCardError(null);
+    try {
+      await onSubjectChange(question.id, newSubId);
+      setEditSubjectId(newSubId);
+    } catch (err) {
+      setCardError(getErrorMessage(err, "Failed to change subject."));
+    } finally {
+      setIsChangingSubject(false);
+    }
   };
 
   const openQuickEdit = () => {
+    setCardError(null);
     setEditPrompt(question.question);
     setEditOptions(question.options.map((o) => ({ ...o })));
     setEditCorrectId(question.correctOptionId);
@@ -133,22 +160,46 @@ export function QuestionCard({
 
   const handleSaveInline = async (markVerified?: boolean) => {
     if (!onInlineUpdate) return;
+    setCardError(null);
+
+    const parsedTags = editTags
+      .split(",")
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    const finalTags = parsedTags.length > 0 ? parsedTags : question.tags;
+
+    const validation = questionSchema.safeParse({
+      examId: question.examId,
+      subjectId: editSubjectId,
+      question: editPrompt.trim(),
+      options: editOptions.map((o) => ({ id: o.id, text: o.text.trim() })),
+      correctOptionId: editCorrectId,
+      explanation: editExplanation.trim(),
+      difficulty: editDifficulty,
+      year: question.year ?? null,
+      source: editSource.trim(),
+      tags: finalTags,
+      imageUrl: question.imageUrl || null,
+      status: question.status,
+      adminVerified: typeof markVerified === "boolean" ? markVerified : question.adminVerified,
+    });
+
+    if (!validation.success) {
+      setCardError(validation.error.issues[0]?.message || "Please fix validation errors before saving.");
+      return;
+    }
+
     setIsSavingInline(true);
     try {
-      const parsedTags = editTags
-        .split(",")
-        .map((t) => t.trim().toLowerCase())
-        .filter(Boolean);
-
       const updates: Partial<Question> = {
-        question: editPrompt.trim(),
-        options: editOptions.map((o) => ({ id: o.id, text: o.text.trim() })),
-        correctOptionId: editCorrectId,
-        explanation: editExplanation.trim(),
-        difficulty: editDifficulty,
-        subjectId: editSubjectId,
-        source: editSource.trim(),
-        tags: parsedTags.length > 0 ? parsedTags : question.tags,
+        question: validation.data.question,
+        options: validation.data.options,
+        correctOptionId: validation.data.correctOptionId,
+        explanation: validation.data.explanation,
+        difficulty: validation.data.difficulty,
+        subjectId: validation.data.subjectId,
+        source: validation.data.source,
+        tags: validation.data.tags,
       };
 
       if (typeof markVerified === "boolean") {
@@ -157,6 +208,8 @@ export function QuestionCard({
 
       await onInlineUpdate(question.id, updates, markVerified);
       setIsQuickEditing(false);
+    } catch (err) {
+      setCardError(getErrorMessage(err, "Failed to save inline edits."));
     } finally {
       setIsSavingInline(false);
     }
@@ -173,6 +226,11 @@ export function QuestionCard({
       }`}
     >
       {/* Header Badges */}
+      {cardError && (
+        <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
+          {cardError}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           {onToggleSelect && (
@@ -383,7 +441,7 @@ export function QuestionCard({
                 value={editTags}
                 onChange={(e) => setEditTags(e.target.value)}
                 className="h-8 text-xs"
-                placeholder="45thbcs-bcs, math"
+                placeholder="45th-bcs, math"
               />
             </div>
           </div>

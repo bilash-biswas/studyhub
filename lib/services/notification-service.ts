@@ -78,12 +78,39 @@ export const STREAK_SEGMENTS: StreakSegmentMeta[] = [
 ];
 
 /**
- * Checks whether a notification's streak target matches a given user's current streak.
+ * Maps profile targetExam free text/code ("BCS", "Bank", etc.) to exam IDs.
+ */
+function normalizeExamTarget(targetExam?: string | null): string | null {
+  if (!targetExam) return null;
+  const normalized = targetExam.toLowerCase().trim();
+  if (!normalized || normalized === "all" || normalized === "other") return null;
+  if (normalized === "bcs" || normalized === "exam_bcs") return "exam_bcs";
+  if (normalized === "bank" || normalized === "exam_bank" || normalized === "exam_bank_job") {
+    return "exam_bank_job";
+  }
+  if (normalized === "primary" || normalized === "ntrca" || normalized === "exam_primary" || normalized === "exam_govt_jobs") {
+    return "exam_govt_jobs";
+  }
+  return normalized;
+}
+
+/**
+ * Checks whether a notification's streak and exam targets match the user.
  */
 export function matchesStreakTarget(
   notif: Partial<AppNotification>,
-  userStreak: number = 0
+  userStreak: number = 0,
+  userTargetExam?: string | null
 ): boolean {
+  // Check targetExamId if scoped to a specific exam
+  if (notif.targetExamId && notif.targetExamId !== "all") {
+    const normalizedNotifExam = normalizeExamTarget(notif.targetExamId);
+    const normalizedUserExam = normalizeExamTarget(userTargetExam);
+    if (normalizedUserExam && normalizedNotifExam && normalizedNotifExam !== normalizedUserExam) {
+      return false;
+    }
+  }
+
   const segment = notif.targetStreakSegment || "all";
   const s = Math.max(0, Number(userStreak) || 0);
 
@@ -267,7 +294,8 @@ export function subscribeToNotifications(
   userStreak: number,
   onUpdate: (notifications: AppNotification[]) => void,
   onNewPush?: (notification: AppNotification) => void,
-  limitCount: number = 25
+  limitCount: number = 25,
+  userTargetExam?: string | null
 ): Unsubscribe {
   const q = query(
     notificationsCol(),
@@ -285,13 +313,12 @@ export function subscribeToNotifications(
         ...d.data(),
       })) as AppNotification[];
 
-      const matching = allDocs.filter((n) => matchesStreakTarget(n, userStreak));
+      const matching = allDocs.filter((n) => matchesStreakTarget(n, userStreak, userTargetExam));
       onUpdate(matching);
 
       const pushedSigs = getPushedSignatures();
 
       if (isFirstSnapshot) {
-        // Seed existing signatures on initial load so we only push new/resent ones
         matching.forEach((n) => {
           const sig = `${n.id}_${n.sentAt || ""}`;
           markPushedSignature(sig);
@@ -305,7 +332,6 @@ export function subscribeToNotifications(
         if (!pushedSigs.has(sig)) {
           markPushedSignature(sig);
           onNewPush?.(n);
-          break;
         }
       }
     },

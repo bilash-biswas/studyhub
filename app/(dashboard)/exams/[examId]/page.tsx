@@ -2,13 +2,9 @@
 
 import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { MockTest, Question, AttemptAnswer } from "@/types";
+import { MockTest, Question, AttemptAnswer, getErrorMessage } from "@/types";
 import { getMockTestById } from "@/lib/services/mock-test-service";
-import {
-  getQuestionsByIds,
-  getQuestions,
-  seedSampleQuestions,
-} from "@/lib/services/question-service";
+import { getQuestionsByIds, getQuestions } from "@/lib/services/question-service";
 import { recordAttempt } from "@/lib/services/attempt-service";
 import { useAuth } from "@/hooks/useAuth";
 import { ExamRunner } from "@/components/exams/exam-runner";
@@ -19,18 +15,20 @@ import { ArrowLeft, AlertCircle } from "lucide-react";
 export default function TimedExamPage() {
   const params = useParams();
   const router = useRouter();
-  const { user, refreshProfile } = useAuth();
+  const { user, profile, refreshProfile } = useAuth();
   const testId = params.examId as string;
 
   const [mockTest, setMockTest] = useState<MockTest | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     async function initExam() {
       if (!testId) return;
       setLoading(true);
+      setErrorMsg(null);
       try {
         const test = await getMockTestById(testId);
         if (!test) {
@@ -45,47 +43,44 @@ export default function TimedExamPage() {
           qList = loaded.filter((q) => q.adminVerified === true);
         }
 
-        // If question pool is empty, fetch published verified questions for this exam (and batch tag if BCS batch test)
         if (qList.length === 0) {
           const batchMatch = test.id.match(/^mock_bcs_(\d+(?:st|nd|rd|th))$/i);
           const batchTag = batchMatch ? `${batchMatch[1].toLowerCase()}-bcs` : undefined;
-          let res = await getQuestions(
+          const res = await getQuestions(
             { examId: test.examId, tag: batchTag, status: "published", adminVerified: true },
             Math.max(test.totalQuestions, 100)
           );
-          if (res.questions.length === 0) {
-            // Seed questions if empty
-            await seedSampleQuestions(user?.uid || "system");
-            res = await getQuestions({ status: "published", adminVerified: true }, test.totalQuestions);
-          }
           qList = res.questions.slice(0, test.totalQuestions);
         }
 
         if (qList.length === 0) {
-          setErrorMsg("No questions available for this mock examination.");
+          setErrorMsg("No verified questions available for this mock examination yet.");
         } else {
           setQuestions(qList);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("Failed to load exam session:", err);
-        setErrorMsg(err?.message || "Error loading examination.");
+        setErrorMsg(getErrorMessage(err, "Error loading examination."));
       } finally {
         setLoading(false);
       }
     }
 
     initExam();
-  }, [testId, user]);
+  }, [testId]);
 
   const handleComplete = async (answers: AttemptAnswer[], durationSeconds: number) => {
     if (!user || !mockTest) {
-      router.push("/login");
+      router.push(`/login?redirect=${encodeURIComponent(`/exams/${testId}`)}`);
       return;
     }
 
+    setSubmitError(null);
     try {
       const attemptId = await recordAttempt({
         userId: user.uid,
+        displayName: profile?.name || user.displayName || "Candidate",
+        photoURL: profile?.photoURL || user.photoURL || null,
         examId: mockTest.examId,
         mockTestId: mockTest.id,
         mode: "exam",
@@ -96,11 +91,10 @@ export default function TimedExamPage() {
       });
 
       await refreshProfile();
-
       router.push(`/results/${attemptId}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Failed to record exam attempt:", err);
-      alert("Error submitting exam: " + (err?.message || "Unknown error"));
+      setSubmitError(getErrorMessage(err, "Error submitting exam. Please try again."));
     }
   };
 
@@ -141,11 +135,19 @@ export default function TimedExamPage() {
   }
 
   return (
-    <ExamRunner
-      test={mockTest}
-      questions={questions}
-      onComplete={handleComplete}
-      onExit={() => router.push("/exams")}
-    />
+    <div className="space-y-4">
+      {submitError && (
+        <div className="max-w-4xl mx-auto p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{submitError}</span>
+        </div>
+      )}
+      <ExamRunner
+        test={mockTest}
+        questions={questions}
+        onComplete={handleComplete}
+        onExit={() => router.push("/exams")}
+      />
+    </div>
   );
 }
