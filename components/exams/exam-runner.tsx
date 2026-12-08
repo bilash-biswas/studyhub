@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useSyncExternalStore,
+} from "react";
 import Image from "next/image";
 import {
   Timer as TimerIcon,
@@ -14,11 +20,17 @@ import {
   Menu,
   X,
   LogOut,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { MockTest, Question, AttemptAnswer } from "@/types";
 import { MathText } from "@/components/ui/math-text";
 import { Button } from "@/components/ui/button";
 import { calculateExamTimer, formatTimer } from "@/lib/calculations/timer";
+import { isElectronDesktop, setDesktopExamFocus } from "@/lib/desktop/bridge";
+
+const subscribeNoop = () => () => {};
+const getServerDesktop = () => false;
 
 interface ExamRunnerProps {
   test: MockTest;
@@ -39,6 +51,27 @@ export function ExamRunner({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [paletteDrawerOpen, setPaletteDrawerOpen] = useState(false);
+  const [focusModeActive, setFocusModeActive] = useState(false);
+
+  const isDesktop = useSyncExternalStore(
+    subscribeNoop,
+    isElectronDesktop,
+    getServerDesktop
+  );
+
+  // Release Electron fullscreen/close-guard whenever the exam unmounts
+  useEffect(() => {
+    if (!isDesktop) return;
+    return () => {
+      void setDesktopExamFocus(false);
+    };
+  }, [isDesktop]);
+
+  const handleToggleFocusMode = useCallback(async () => {
+    const nextState = !focusModeActive;
+    const confirmed = await setDesktopExamFocus(nextState, test.title);
+    setFocusModeActive(confirmed);
+  }, [focusModeActive, test.title]);
 
   const durationSeconds = Math.max(60, test.durationMinutes * 60);
   const startedAtMsRef = useRef<number>(0);
@@ -134,6 +167,11 @@ export function ExamRunner({
         sessionStorage.removeItem(`exam_start_${test.id}`);
       }
 
+      if (isDesktop) {
+        await setDesktopExamFocus(false);
+        setFocusModeActive(false);
+      }
+
       try {
         await onComplete(answers, totalExamDurationSeconds);
       } catch (err) {
@@ -142,7 +180,7 @@ export function ExamRunner({
         autoSubmittedRef.current = false;
       }
     },
-    [isSubmitting, recordQuestionTime, durationSeconds, questions, selectedAnswers, test.id, onComplete]
+    [isSubmitting, recordQuestionTime, durationSeconds, questions, selectedAnswers, test.id, isDesktop, onComplete]
   );
 
   // Always point timer callback to latest handleFinalSubmit closure so auto-submit never drops answers
@@ -295,6 +333,10 @@ export function ExamRunner({
                 if (typeof window !== "undefined") {
                   sessionStorage.removeItem(`exam_start_${test.id}`);
                 }
+                if (isDesktop) {
+                  void setDesktopExamFocus(false);
+                  setFocusModeActive(false);
+                }
                 onExit();
               }}
               aria-label="Exit examination"
@@ -332,8 +374,31 @@ export function ExamRunner({
           <span>{formatTimer(remainingSecs)}</span>
         </div>
 
-        {/* Right: Submit Button & Palette Toggle */}
+        {/* Right: Focus Mode, Submit Button & Palette Toggle */}
         <div className="flex items-center gap-2">
+          {isDesktop && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleToggleFocusMode}
+              disabled={isSubmitting}
+              title={focusModeActive ? "Exit Focus Mode" : "Enter Fullscreen Focus Mode"}
+              className="text-xs gap-1.5 h-8"
+            >
+              {focusModeActive ? (
+                <>
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Exit Focus</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Focus Mode</span>
+                </>
+              )}
+            </Button>
+          )}
+
           <Button
             variant="outline"
             size="sm"

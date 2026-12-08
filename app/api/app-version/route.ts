@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { APP_RELEASE_META } from "@/lib/constants/site";
+import { APP_RELEASE_META, DESKTOP_RELEASE_META } from "@/lib/constants/site";
 
 export async function GET() {
   return NextResponse.json(
@@ -15,6 +15,19 @@ export async function GET() {
       releaseNotesBn: APP_RELEASE_META.releaseNotesBn,
       releaseNotesEn: APP_RELEASE_META.releaseNotesEn,
       publishedAt: APP_RELEASE_META.publishedAt,
+      desktop: {
+        latestVersion: DESKTOP_RELEASE_META.latestVersion,
+        minWindowsVersion: DESKTOP_RELEASE_META.minWindowsVersion,
+        estimatedSize: DESKTOP_RELEASE_META.estimatedSize,
+        githubReleaseUrl: DESKTOP_RELEASE_META.githubReleaseUrl,
+        windowsInstallerUrl: DESKTOP_RELEASE_META.windowsInstallerUrl,
+        windowsPortableUrl: DESKTOP_RELEASE_META.windowsPortableUrl,
+        macosDmgUrl: DESKTOP_RELEASE_META.macosDmgUrl,
+        linuxAppImageUrl: DESKTOP_RELEASE_META.linuxAppImageUrl,
+        releaseNotesBn: DESKTOP_RELEASE_META.releaseNotesBn,
+        releaseNotesEn: DESKTOP_RELEASE_META.releaseNotesEn,
+        publishedAt: DESKTOP_RELEASE_META.publishedAt,
+      },
     },
     {
       headers: {

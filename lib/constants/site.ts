@@ -30,6 +30,28 @@ export const APP_RELEASE_META = {
     "• Added offline-first Hive question bank cache & instant system counter lookup\n• Hardened Daily Challenge resubmission & leaderboard integrity\n• Improved real analytics aggregation, live quiz parity & KaTeX math rendering",
 } as const;
 
+export const DESKTOP_RELEASE_META = {
+  latestVersion: "1.0.0",
+  minWindowsVersion: "Windows 10 / 11 (64-bit)",
+  estimatedSize: "~88 MB",
+  githubRepoUrl: "https://github.com/bilash-biswas/medhavi-desktop",
+  githubReleaseUrl:
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest",
+  windowsInstallerUrl:
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-Setup-1.0.0.exe",
+  windowsPortableUrl:
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-Portable-1.0.0.exe",
+  macosDmgUrl:
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-1.0.0-arm64.dmg",
+  linuxAppImageUrl:
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-1.0.0.AppImage",
+  publishedAt: "2026-12-08T00:00:00.000Z",
+  releaseNotesBn:
+    "• উইন্ডোজ, ম্যাকওএস ও লিনাক্সের জন্য অফিসিয়াল মেধাবী ডেস্কটপ অ্যাপ (v1.0.0)\n• ফুলস্ক্রিন এক্সাম ফোকাস মোড ও এক-ক্লিক A4 PDF স্কোরকার্ড এক্সপোর্ট\n• সিস্টেম ট্রে কুইক লঞ্চার, শর্টকাট ও স্বয়ংক্রিয় আপডেট সুবিধা",
+  releaseNotesEn:
+    "• Official Medhavi Desktop App for Windows, macOS & Linux (v1.0.0)\n• Fullscreen Exam Focus Mode & one-click A4 PDF scorecard export\n• System tray quick launcher, study keyboard shortcuts & GitHub Releases auto-updater",
+} as const;
+
 export function formatCountPlusBn(count: number): string {
   const safe = count > 0 ? count : DEFAULT_VERIFIED_QUESTION_COUNT;
   return `${new Intl.NumberFormat("bn-BD").format(safe)}+`;

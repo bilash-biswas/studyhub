@@ -10,10 +10,12 @@ import React, {
 } from "react";
 import {
   User,
+  GoogleAuthProvider,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInWithPopup,
+  signInWithCredential,
   signOut,
   sendPasswordResetEmail,
   updateProfile,
@@ -27,6 +29,7 @@ import {
 import { auth, googleProvider, getFriendlyAuthErrorMessage } from "@/lib/firebase/auth";
 import { userDoc } from "@/lib/firebase/firestore";
 import { evaluateActiveStreak } from "@/lib/calculations/streak";
+import { getDesktopBridge } from "@/lib/desktop/bridge";
 import { UserProfile, getErrorCode } from "@/types";
 
 interface AuthContextType {
@@ -232,7 +235,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithGoogle = async () => {
     try {
-      const credential = await signInWithPopup(auth, googleProvider);
+      const desktopBridge = getDesktopBridge();
+      let credential;
+
+      if (desktopBridge) {
+        const desktopRes = await desktopBridge.signInWithGoogle();
+        if (!desktopRes.success || (!desktopRes.idToken && !desktopRes.accessToken)) {
+          return {
+            success: false,
+            error: desktopRes.error || "Google sign-in was cancelled or failed.",
+          };
+        }
+        const oauthCred = GoogleAuthProvider.credential(
+          desktopRes.idToken ?? null,
+          desktopRes.accessToken ?? null
+        );
+        credential = await signInWithCredential(auth, oauthCred);
+      } else {
+        credential = await signInWithPopup(auth, googleProvider);
+      }
+
       const userProfile = await fetchOrCreateProfile(credential.user);
       setUser(credential.user);
       setProfile(userProfile);

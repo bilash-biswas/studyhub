@@ -25,7 +25,9 @@ import {
   CheckCircle2,
   XCircle,
   HelpCircle,
+  FileDown,
 } from "lucide-react";
+import { exportPageToPdf } from "@/lib/desktop/bridge";
 
 export default function AttemptResultsPage() {
   const params = useParams();
@@ -43,6 +45,24 @@ export default function AttemptResultsPage() {
 
   // Filter tab: "all" | "wrong" | "correct" | "skipped"
   const [filterTab, setFilterTab] = useState<"all" | "wrong" | "correct" | "skipped">("all");
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfMessage, setPdfMessage] = useState<string | null>(null);
+
+  const handleExportPdf = async () => {
+    if (!attempt || exportingPdf) return;
+    setExportingPdf(true);
+    setPdfMessage(null);
+    try {
+      const res = await exportPageToPdf(`Medhavi-Result-${attempt.id.slice(0, 8)}.pdf`);
+      if (res.saved && res.filePath) {
+        setPdfMessage(`PDF saved to ${res.filePath}`);
+      } else if (res.error) {
+        setPdfMessage(res.error);
+      }
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   useEffect(() => {
     async function loadAttemptData() {
@@ -206,7 +226,7 @@ export default function AttemptResultsPage() {
   return (
     <div className="w-full space-y-6 pb-20">
       {/* Top Breadcrumb & Nav */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between print:hidden">
         <button
           type="button"
           onClick={() => router.push("/practice")}
@@ -229,7 +249,7 @@ export default function AttemptResultsPage() {
       />
 
       {/* Action Buttons Bar */}
-      <div className="bg-white dark:bg-[#111827] p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3">
+      <div className="print:hidden bg-white dark:bg-[#111827] p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {attempt.wrongAnswers > 0 && (
             <Button
@@ -250,6 +270,17 @@ export default function AttemptResultsPage() {
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Retake Session
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportPdf}
+            disabled={exportingPdf}
+            className="text-xs gap-1.5"
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            {exportingPdf ? "Saving PDF..." : "Save PDF"}
           </Button>
         </div>
 
@@ -275,6 +306,12 @@ export default function AttemptResultsPage() {
           </Button>
         </div>
       </div>
+
+      {pdfMessage && (
+        <div className="print:hidden p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-800 dark:text-emerald-300">
+          {pdfMessage}
+        </div>
+      )}
 
       {/* Detailed Review Section */}
       <div className="space-y-4">
