@@ -31,25 +31,25 @@ export const APP_RELEASE_META = {
 } as const;
 
 export const DESKTOP_RELEASE_META = {
-  latestVersion: "1.0.1",
+  latestVersion: "1.1.0",
   minWindowsVersion: "Windows 10 / 11 (64-bit)",
   estimatedSize: "~88 MB",
   githubRepoUrl: "https://github.com/bilash-biswas/medhavi-desktop",
   githubReleaseUrl:
     "https://github.com/bilash-biswas/medhavi-desktop/releases/latest",
   windowsInstallerUrl:
-    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-Setup-1.0.1.exe",
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-Setup-1.1.0.exe",
   windowsPortableUrl:
-    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-Portable-1.0.1.exe",
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-Portable-1.1.0.exe",
   macosDmgUrl:
-    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-1.0.1-arm64.dmg",
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-1.1.0-arm64.dmg",
   linuxAppImageUrl:
-    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-1.0.1.AppImage",
+    "https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-1.1.0.AppImage",
   publishedAt: "2026-12-08T00:00:00.000Z",
   releaseNotesBn:
-    "• উইন্ডোজ, ম্যাকওএস ও লিনাক্সের জন্য অফিসিয়াল মেধাবী ডেস্কটপ অ্যাপ (v1.0.1)\n• সিস্টেম-ব্রাউজার Google সাইন-ইন, ফুলস্ক্রিন এক্সাম ফোকাস মোড ও A4 PDF স্কোরকার্ড এক্সপোর্ট\n• সিস্টেম ট্রে কুইক লঞ্চার, শর্টকাট ও স্বয়ংক্রিয় আপডেট সুবিধা",
+    "• নতুন Scholarly Indigo & Obsidian ডেস্কটপ ডিজাইন ও আধুনিক ৪৪px ফ্রেমলেস টাইটেলবার (v1.1.0)\n• বাংলা ও গণিতের জন্য Comfort Study ফন্ট স্কেল (লাইভ A-/A+ টেক্সট সাইজ কন্ট্রোল)\n• সিস্টেম-ব্রাউজার Google সাইন-ইন, ফুলস্ক্রিন এক্সাম ফোকাস মোড ও A4 PDF স্কোরকার্ড এক্সপোর্ট",
   releaseNotesEn:
-    "• Official Medhavi Desktop App for Windows, macOS & Linux (v1.0.1)\n• System-browser Google Sign-In, Fullscreen Exam Focus Mode & A4 PDF scorecard export\n• System tray quick launcher, study keyboard shortcuts & GitHub Releases auto-updater",
+    "• All-new Scholarly Indigo & Obsidian desktop redesign with modern frameless 44px titlebar (v1.1.0)\n• Comfort Study typography scale for Bengali & KaTeX with live A-/A+ reading scale controls\n• System-browser Google Sign-In, Fullscreen Exam Focus Mode & A4 PDF scorecard export",
 } as const;
 
 export function formatCountPlusBn(count: number): string {
