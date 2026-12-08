@@ -43,6 +43,19 @@ Medhavi is also available as a high-performance cross-platform Flutter mobile ap
 
 ---
 
+## 🖥️ Official Desktop App (উইন্ডোজ, ম্যাকওএস ও লিনাক্স ডেস্কটপ অ্যাপ)
+
+Prefer studying on a larger screen? Download the official **Medhavi Desktop App (`v1.1.0`)** built with Electron + TypeScript featuring the **Scholarly Indigo & Obsidian** desktop theme, **Frameless Quick Study Titlebar**, live **Comfort Study font-size controls (`A-`/`A+`)**, **Fullscreen Exam Focus Mode**, **one-click A4 PDF scorecards**, and **automatic updates**:
+
+| Platform | Package | Download |
+| :--- | :--- | :--- |
+| **Windows 10 / 11 (64-bit)** | NSIS Setup Installer (`~88 MB`, Auto-Updates) | [Download Medhavi-Setup-1.1.0.exe](https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-Setup-1.1.0.exe) |
+| **Windows 10 / 11 (64-bit)** | Portable `.exe` (`~81 MB`, Zero Install) | [Download Medhavi-Portable-1.1.0.exe](https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-Portable-1.1.0.exe) |
+| **Linux (x64)** | AppImage | [Download Medhavi-1.1.0.AppImage](https://github.com/bilash-biswas/medhavi-desktop/releases/latest/download/Medhavi-1.1.0.AppImage) |
+| **Desktop Repo & All Releases** | GitHub Releases (`bilash-biswas/medhavi-desktop`) | [GitHub Desktop Repo](https://github.com/bilash-biswas/medhavi-desktop) • [Download Hub](https://medhavi-nine.vercel.app/download) |
+
+---
+
 ## ⚡ Strict $0 / 0 BDT Free-Tier Architecture
 
 Medhavi is engineered from the ground up to operate in production at approximately **$0 infrastructure cost** by adhering to free-tier quotas:
@@ -127,7 +140,7 @@ Medhavi is engineered from the ground up to operate in production at approximate
 - **Icons**: [Lucide React](https://lucide.dev/)
 - **Math Engine**: [KaTeX](https://katex.org/)
 - **Database & Auth**: [Firebase](https://firebase.google.com/) (Auth, Firestore, Storage)
-- **Testing**: [Vitest](https://vitest.dev/) (54 unit tests)
+- **Testing**: [Vitest](https://vitest.dev/) (78 unit tests)
 
 ---
 
@@ -167,7 +180,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 ```bash
 npm test
 ```
-Executes all 54 Vitest unit tests covering scoring algorithms, negative marking, streak progression, timer calculations, weakness classification, and validation schemas.
+Executes all 78 Vitest unit tests covering scoring algorithms, negative marking, streak progression, timer calculations, weakness classification, desktop bridge helpers, and validation schemas.
 
 ---
 
