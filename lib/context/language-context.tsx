@@ -16,7 +16,7 @@ interface LanguageContextType {
   setLang: (lang: Language) => void;
   toggleLang: () => void;
   t: (bnText: string, enText: string) => string;
-  n: (value: number | string) => string;
+  n: (value: number | string | null | undefined) => string;
 }
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
@@ -88,7 +88,16 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   );
 
   const n = useCallback(
-    (value: number | string) => formatNumberByLang(value, lang),
+    (value: number | string | null | undefined) => {
+      if (
+        value === null ||
+        value === undefined ||
+        (typeof value === "number" && !Number.isFinite(value))
+      ) {
+        return formatNumberByLang(0, lang);
+      }
+      return formatNumberByLang(value, lang);
+    },
     [lang]
   );
 

@@ -431,7 +431,13 @@ export default function DashboardPage() {
             {recentAttempts.map((att) => {
               const examName = att.examId ? examMap.get(att.examId) : null;
               const subName = att.subjectId ? subjectMap.get(att.subjectId) : null;
-              const title = subName || examName || t("সাধারণ অনুশীলন", "General Practice");
+              const title =
+                att.mode === "daily"
+                  ? t(
+                      `ডেইলি চ্যালেঞ্জ${att.dailyDate ? ` (${att.dailyDate})` : ""}`,
+                      `Daily Challenge${att.dailyDate ? ` (${att.dailyDate})` : ""}`
+                    )
+                  : subName || examName || t("সাধারণ অনুশীলন", "General Practice");
 
               return (
                 <div
@@ -443,11 +449,15 @@ export default function DashboardPage() {
                       className={`h-9 w-9 rounded-lg flex items-center justify-center shrink-0 ${
                         att.mode === "exam"
                           ? "bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400"
+                          : att.mode === "daily"
+                          ? "bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400"
                           : "bg-indigo-50 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-[#818CF8]"
                       }`}
                     >
                       {att.mode === "exam" ? (
                         <Timer className="h-4 w-4" />
+                      ) : att.mode === "daily" ? (
+                        <Flame className="h-4 w-4" />
                       ) : (
                         <Sparkles className="h-4 w-4" />
                       )}

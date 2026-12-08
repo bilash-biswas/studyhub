@@ -43,6 +43,152 @@ export interface CreateAttemptInput {
 const MAX_OPS_PER_BATCH = 450;
 
 /**
+ * Normalizes Attempt documents read from Firestore so legacy or mobile-recorded
+ * attempts (e.g., Mobile Daily Challenge missing accuracy/percentage/mode/counts)
+ * always expose complete, finite metrics across Dashboard, Results, and Analytics.
+ */
+export function normalizeAttempt(
+  id: string,
+  raw: Record<string, unknown>
+): Attempt {
+  const answers: AttemptAnswer[] = Array.isArray(raw.answers)
+    ? (raw.answers as Array<Record<string, unknown>>).map((a) => ({
+        questionId: String(a?.questionId ?? ""),
+        subjectId: typeof a?.subjectId === "string" ? a.subjectId : undefined,
+        selectedOptionId:
+          typeof a?.selectedOptionId === "string" ? a.selectedOptionId : null,
+        correctOptionId: String(a?.correctOptionId ?? ""),
+        isCorrect: Boolean(a?.isCorrect),
+        timeSpentSeconds:
+          typeof a?.timeSpentSeconds === "number" &&
+          Number.isFinite(a.timeSpentSeconds)
+            ? a.timeSpentSeconds
+            : 0,
+        tags: Array.isArray(a?.tags) ? (a.tags as string[]) : [],
+      }))
+    : [];
+
+  const totalQuestions =
+    typeof raw.totalQuestions === "number" && Number.isFinite(raw.totalQuestions)
+      ? raw.totalQuestions
+      : answers.length;
+
+  const hasAnswerCounts = answers.length > 0;
+  let derivedAnswered = 0;
+  let derivedCorrect = 0;
+  let derivedWrong = 0;
+  let derivedSkipped = 0;
+
+  if (hasAnswerCounts) {
+    for (const ans of answers) {
+      if (ans.selectedOptionId) {
+        derivedAnswered++;
+        if (ans.isCorrect) derivedCorrect++;
+        else derivedWrong++;
+      } else {
+        derivedSkipped++;
+      }
+    }
+  }
+
+  const score =
+    typeof raw.score === "number" && Number.isFinite(raw.score)
+      ? raw.score
+      : derivedCorrect;
+
+  const correctAnswers =
+    typeof raw.correctAnswers === "number" && Number.isFinite(raw.correctAnswers)
+      ? raw.correctAnswers
+      : hasAnswerCounts
+      ? derivedCorrect
+      : Math.max(0, Math.min(totalQuestions, Math.round(score)));
+
+  const answeredQuestions =
+    typeof raw.answeredQuestions === "number" &&
+    Number.isFinite(raw.answeredQuestions)
+      ? raw.answeredQuestions
+      : hasAnswerCounts
+      ? derivedAnswered
+      : totalQuestions;
+
+  const wrongAnswers =
+    typeof raw.wrongAnswers === "number" && Number.isFinite(raw.wrongAnswers)
+      ? raw.wrongAnswers
+      : hasAnswerCounts
+      ? derivedWrong
+      : Math.max(0, answeredQuestions - correctAnswers);
+
+  const skippedQuestions =
+    typeof raw.skippedQuestions === "number" &&
+    Number.isFinite(raw.skippedQuestions)
+      ? raw.skippedQuestions
+      : hasAnswerCounts
+      ? derivedSkipped
+      : Math.max(0, totalQuestions - answeredQuestions);
+
+  const rawMode = raw.mode ?? raw.type;
+  const mode: ExamMode =
+    rawMode === "exam" || rawMode === "daily" || rawMode === "practice"
+      ? rawMode
+      : "practice";
+
+  const correctMark =
+    typeof raw.correctMark === "number" && Number.isFinite(raw.correctMark)
+      ? raw.correctMark
+      : 1;
+  const wrongMark =
+    typeof raw.wrongMark === "number" && Number.isFinite(raw.wrongMark)
+      ? raw.wrongMark
+      : mode === "exam"
+      ? 0.5
+      : 0;
+
+  const accuracy =
+    typeof raw.accuracy === "number" && Number.isFinite(raw.accuracy)
+      ? raw.accuracy
+      : calculateAccuracy(correctAnswers, answeredQuestions);
+
+  const maxScore = totalQuestions * (correctMark || 1);
+  const percentage =
+    typeof raw.percentage === "number" && Number.isFinite(raw.percentage)
+      ? raw.percentage
+      : maxScore > 0
+      ? Math.max(0, Math.min(100, Math.round((Math.max(0, score) / maxScore) * 100)))
+      : 0;
+
+  const dailyDate =
+    typeof raw.dailyDate === "string"
+      ? raw.dailyDate
+      : typeof raw.date === "string"
+      ? raw.date
+      : undefined;
+
+  return {
+    ...(raw as unknown as Attempt),
+    id,
+    userId: String(raw.userId ?? ""),
+    mode,
+    dailyDate,
+    totalQuestions,
+    answeredQuestions,
+    correctAnswers,
+    wrongAnswers,
+    skippedQuestions,
+    correctMark,
+    wrongMark,
+    score,
+    percentage,
+    accuracy,
+    durationSeconds:
+      typeof raw.durationSeconds === "number" &&
+      Number.isFinite(raw.durationSeconds)
+        ? raw.durationSeconds
+        : 0,
+    answers,
+  };
+}
+
+/**
  * Commits queued batch mutations cleanly within Firestore's 500-op per batch limit.
  */
 async function executeBatchedWrites(
@@ -237,10 +383,7 @@ export async function getAttemptById(attemptId: string): Promise<Attempt | null>
     const snap = await getDoc(attemptDoc(attemptId));
     if (!snap.exists()) return null;
 
-    return {
-      id: snap.id,
-      ...snap.data(),
-    } as Attempt;
+    return normalizeAttempt(snap.id, snap.data() as Record<string, unknown>);
   } catch (error) {
     console.error(`Error fetching attempt ${attemptId}:`, error);
     return null;
@@ -262,10 +405,9 @@ export async function getUserRecentAttempts(
       limit(maxCount)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...d.data(),
-    })) as Attempt[];
+    return snap.docs.map((d) =>
+      normalizeAttempt(d.id, d.data() as Record<string, unknown>)
+    );
   } catch {
     try {
       const fallbackQ = query(
@@ -274,10 +416,9 @@ export async function getUserRecentAttempts(
         limit(maxCount * 2)
       );
       const snap = await getDocs(fallbackQ);
-      const list = snap.docs.map((d) => ({
-        id: d.id,
-        ...d.data(),
-      })) as Attempt[];
+      const list = snap.docs.map((d) =>
+        normalizeAttempt(d.id, d.data() as Record<string, unknown>)
+      );
       return list
         .sort((a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt))
         .slice(0, maxCount);

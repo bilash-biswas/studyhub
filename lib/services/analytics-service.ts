@@ -12,8 +12,9 @@ import {
   userQuestionStatsCol,
   userQuestionStatDoc,
 } from "@/lib/firebase/firestore";
-import { Attempt, FirestoreTimestamp } from "@/types";
+import { FirestoreTimestamp } from "@/types";
 import { calculateAccuracy } from "@/lib/calculations/accuracy";
+import { normalizeAttempt } from "@/lib/services/attempt-service";
 import {
   AreaStats,
   ClassifiedArea,
@@ -123,7 +124,9 @@ export async function getUserAggregatedAnalytics(
       limit(50)
     );
     const snap = await getDocs(q);
-    const attempts = snap.docs.map((d) => d.data() as Attempt);
+    const attempts = snap.docs.map((d) =>
+      normalizeAttempt(d.id, d.data() as Record<string, unknown>)
+    );
 
     let totalAnswered = 0;
     let totalCorrect = 0;

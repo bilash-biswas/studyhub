@@ -72,7 +72,11 @@ export function ScoreSummaryCard({
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[#4F46E5] dark:text-[#818CF8]">
-                {mode === "exam" ? "Mock Exam Result" : "Practice Session Summary"}
+                {mode === "exam"
+                  ? "Mock Exam Result"
+                  : mode === "daily"
+                  ? "Daily Challenge Summary"
+                  : "Practice Session Summary"}
               </span>
               <span
                 className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${performanceBadge.color}`}
